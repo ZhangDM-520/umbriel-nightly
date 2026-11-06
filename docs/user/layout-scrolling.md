@@ -20,10 +20,10 @@ scroll_step = 60
 | Key                         | Default    | Description                                                                                                                                                   |
 | --------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default_extent_fraction`   | unset      | Initial column extent from 0.1 to 4.0 (above 1.0 spans several viewports; see [Wide columns](window-states.md#wide-columns)). The packaged config uses `0.5`. |
-| `underfull_strip`           | `"center"` | Where a strip narrower than the viewport rests: `"start"`, `"center"`, or `"end"`.                                                                             |
-| `center_focused`            | `"never"`  | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                      |
-| `center_on_overview_select` | `false`    | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                       |
-| `scroll_step`               | `60`       | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                              |
+| `underfull_strip`           | `"center"` | Where a strip narrower than the viewport rests: `"start"`, `"center"`, or `"end"`.                                                                            |
+| `center_focused`            | `"never"`  | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
+| `center_on_overview_select` | `false`    | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
+| `scroll_step`               | `60`       | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
 
 `underfull_strip` places a strip whose columns do not fill the viewport: `"start"` leaves all the leftover space after it, `"center"` splits the leftover space on both sides, and `"end"` leaves all of it before. The default, `"center"`, matches earlier releases that centered such strips. A strip that fills or overflows the viewport always starts at the strip start, so this key only moves the resting position of a workspace holding few or narrow windows.
 
@@ -76,7 +76,5 @@ With horizontal workspaces, screen directions remain literal:
 - Strip scroll actions toward up or left move toward strip start.
 
 Configurations using vertical strips usually bind wheel navigation to `window-focus-up` and `window-focus-down` instead of the default left and right actions.
-
-The earlier `center_underfull_strip` boolean was replaced by `underfull_strip` in 2026-11. Map `true` to `"center"` (the default) and `false` to `"start"`.
 
 Settings shared by every layout, such as `gap` and struts, are in [Layout](layout.md#settings-for-every-layout).
