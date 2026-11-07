@@ -33,7 +33,10 @@
 // REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT includes the request in the first configure. FULLSCREEN_OUTPUT names
 // the output supplied to fullscreen requests, including the `f` command.
 // REQUEST_FULLSCREEN_AFTER_CONFIGURE requests fullscreen after the initial configure but before mapping a buffer.
-// REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer.
+// REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer. `d` repaints the
+// body only: the top band keeps its colour and only the rows below it are damaged. `t` repaints the top band fully
+// transparent and leaves the body alone, so a check can tell a readable edge with no colour in it from one that could
+// not be read.
 // FILL_COLOR=<ARGB> paints the buffer that colour (default 0xFF5577AA), so screenshots can tell windows apart.
 // TOP_BAND_COLOR=<ARGB> with TOP_BAND_HEIGHT=<px> paints the top rows of the buffer in another colour, so a check can
 // tell which edge of the content a compositor sampled. A repaint recolours the band too. TOP_BAND_SPLIT=<ARGB> paints
@@ -140,6 +143,7 @@ namespace {
     bool mapped = false;
     wl_callback* repaintFrame = nullptr;
     uint32_t repaintColor = 0;
+    bool repaintBodyOnly = false;
     bool closed = false;
     bool redrawOnClose = false;
     bool redrawOnceOnClose = false;
@@ -373,14 +377,23 @@ namespace {
     auto& state = *static_cast<State*>(data);
     wl_callback_destroy(callback);
     state.repaintFrame = nullptr;
+    const bool bodyOnly = state.repaintBodyOnly;
+    state.repaintBodyOnly = false;
     state.fillColor = state.repaintColor;
-    state.topBandColor = state.repaintColor;
+    if (!bodyOnly) {
+      state.topBandColor = state.repaintColor;
+    }
     Buffer next = createBuffer(state, state.width, state.height);
     if (next.resource == nullptr) {
       std::exit(EXIT_FAILURE);
     }
     wl_surface_attach(state.surface, next.resource, 0, 0);
-    wl_surface_damage_buffer(state.surface, 0, 0, state.width, state.height);
+    if (bodyOnly) {
+      const int band = std::min(state.topBandHeight, state.height);
+      wl_surface_damage_buffer(state.surface, 0, band, state.width, std::max(0, state.height - band));
+    } else {
+      wl_surface_damage_buffer(state.surface, 0, 0, state.width, state.height);
+    }
     wl_surface_commit(state.surface);
     destroyBuffer(state.buffer);
     state.buffer = next;
@@ -1407,8 +1420,23 @@ int main(int argc, char** argv) {
             wl_display_roundtrip(state.display);
             std::println("configure-committed {}", configure.serial);
             std::fflush(stdout);
-          } else if (repaintOnStdin && state.mapped && (command == 'R' || command == 'G' || command == 'B')) {
-            state.repaintColor = command == 'R' ? 0xFFFF0000 : command == 'G' ? 0xFF00FF00 : 0xFF0000FF;
+          } else if (
+              repaintOnStdin
+              && state.mapped
+              && (command == 'R' || command == 'G' || command == 'B' || command == 'd' || command == 't')
+          ) {
+            state.repaintColor = command == 'R' ? 0xFFFF0000
+                : command == 'G'                ? 0xFF00FF00
+                : command == 'B'                ? 0xFF0000FF
+                : command == 't'                ? 0x00000000
+                                                : 0xFFFF8000;
+            state.repaintBodyOnly = command == 'd';
+            if (command == 't') {
+              state.repaintBandOnly = true;
+              state.topBandEnabled = true;
+              // A split band would repaint half of it in its second colour, so the whole band has to go clear.
+              state.topBandSplit = 0;
+            }
             if (state.repaintFrame == nullptr) {
               state.repaintFrame = wl_surface_frame(state.surface);
               wl_callback_add_listener(state.repaintFrame, &kRepaintListener, &state);
