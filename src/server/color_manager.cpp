@@ -1591,7 +1591,9 @@ namespace umbriel {
     }
 
     void applySurfaceDescriptionToBuffer(wlr_surface* surface, wlr_scene_buffer* buffer) const {
-      if (surface == nullptr || buffer == nullptr) {
+      // A null surface means "none": the sRGB defaults below are applied as they stand. Callers that own a persistent
+      // buffer use that to reset a node which no longer shows surface content.
+      if (buffer == nullptr) {
         return;
       }
       // No early return for a surface without a description: `resolveSurfaceColor` leaves the sRGB defaults in place,
@@ -1606,7 +1608,9 @@ namespace umbriel {
           .transfer_function_power = 0.0F,
           .decode_transform = nullptr,
       };
-      resolveSurfaceColor(surface, &state, const_cast<Impl*>(this));
+      if (surface != nullptr) {
+        resolveSurfaceColor(surface, &state, const_cast<Impl*>(this));
+      }
       wlr_scene_buffer_set_transfer_function(buffer, state.transfer_function);
       wlr_scene_buffer_set_transfer_function_power(buffer, state.transfer_function_power);
       wlr_scene_buffer_set_decode_transform(buffer, state.decode_transform);
