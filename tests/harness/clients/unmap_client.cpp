@@ -144,6 +144,7 @@ namespace {
     wl_callback* repaintFrame = nullptr;
     uint32_t repaintColor = 0;
     bool repaintBodyOnly = false;
+    bool repaintBandOnly = false;
     bool closed = false;
     bool redrawOnClose = false;
     bool redrawOnceOnClose = false;
@@ -202,6 +203,8 @@ namespace {
     uint32_t topBandColor = 0;
     uint32_t topBandSplit = 0;
     int topBandHeight = 0;
+    // A transparent band is a colour of its own, so the band cannot be keyed off a non-zero colour.
+    bool topBandEnabled = false;
     std::optional<uint32_t> resizeFillColor;
     int configuredWidth = 0;
     int configuredHeight = 0;
@@ -351,7 +354,7 @@ namespace {
       return buffer;
     }
     std::fill_n(static_cast<uint32_t*>(buffer.pixels), buffer.size / sizeof(uint32_t), state.fillColor);
-    if (state.topBandColor != 0 && state.topBandHeight > 0) {
+    if (state.topBandEnabled && state.topBandHeight > 0) {
       auto* pixels = static_cast<uint32_t*>(buffer.pixels);
       const int band = std::min(state.topBandHeight, height);
       for (int row = 0; row < band; ++row) {
@@ -378,8 +381,12 @@ namespace {
     wl_callback_destroy(callback);
     state.repaintFrame = nullptr;
     const bool bodyOnly = state.repaintBodyOnly;
+    const bool bandOnly = state.repaintBandOnly;
     state.repaintBodyOnly = false;
-    state.fillColor = state.repaintColor;
+    state.repaintBandOnly = false;
+    if (!bandOnly) {
+      state.fillColor = state.repaintColor;
+    }
     if (!bodyOnly) {
       state.topBandColor = state.repaintColor;
     }
@@ -1037,6 +1044,7 @@ int main(int argc, char** argv) {
     const auto value = std::strtoul(band, &end, 0);
     if (end != band) {
       state.topBandColor = static_cast<uint32_t>(value);
+      state.topBandEnabled = true;
     }
   }
   if (const char* split = std::getenv("TOP_BAND_SPLIT")) {
