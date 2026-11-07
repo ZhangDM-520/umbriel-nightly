@@ -55,6 +55,7 @@ button_glyph_size = -1
 button_glyph_stroke = -1
 button_background = true
 color_source = "fixed"
+color_source_height = 1
 ```
 
 | Key                    | Default                             | Description                                                                                                |
@@ -74,10 +75,11 @@ color_source = "fixed"
 | `button_glyph_stroke`  | `-1`                                | Symbol line width, 0.5 to 16; `-1` is a twelfth of the button.                                             |
 | `button_background`    | `true`                              | Draw colored button backgrounds; `false` leaves only the symbols.                                          |
 | `color_source`         | `"fixed"`                           | `"fixed"` keeps `background`; `"window"` paints the bar with the top of the window's own content.          |
+| `color_source_height`  | `1`                                 | How many logical pixels of the window's edge a `"window"` bar takes, 1 to 4.                               |
 
 Changes apply to open windows on reload.
 
-`color_source = "window"` paints the bar with the top 5 logical pixels of the window's own content instead of `background`, so the bar takes on the application's colour and follows it as the application repaints that edge. A window whose top edge is transparent keeps the configured `background` there, because the bar colour stays painted underneath, and the values in `[colors.title_bar]` remain the fallback for applications that draw nothing. Unfocused windows keep their own colour, dimmed over `background_unfocused`. Because the bar can be any colour the application paints, the title and the button symbols carry a dark edge, so they stay readable on light and dark windows alike. A client-drawn window that reports its own geometry keeps the transparent shadows around it out of the colour, so the bar follows the visible window rather than its padding. The bar mirrors the window's own buffer instead of reading pixels back: it adds one bar-sized rectangle per window and a copy of that strip each time the window commits, not a per-frame readback.
+`color_source = "window"` paints the bar with a thin strip of the window's own content instead of `background`, so the bar takes on the application's colour and follows it as the application repaints that edge. `color_source_height` sets how many logical pixels that strip takes, from `1` to `4`; its default, `1`, samples the single top row and reads as one flat colour, while a larger value keeps more of the window's own detail. Because the bar is only ever the window's own pixels, anything the application draws along that edge — a toolbar, a tab row, a loading bar — appears in it too. A window whose top edge is transparent keeps the configured `background` there, because the bar colour stays painted underneath, and the values in `[colors.title_bar]` remain the fallback for applications that draw nothing. Unfocused windows keep their own colour, dimmed over `background_unfocused`. Because the bar can be any colour the application paints, the title and the button symbols carry a dark edge, so they stay readable on light and dark windows alike. A client-drawn window that reports its own geometry keeps the transparent shadows around it out of the colour, so the bar follows the visible window rather than its padding. The bar mirrors the window's own buffer instead of reading pixels back: it adds one bar-sized rectangle per window and a copy of that strip each time the window commits, not a per-frame readback.
 
 ## Colors
 
