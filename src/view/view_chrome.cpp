@@ -120,7 +120,8 @@ namespace umbriel {
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarVisualHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
-      m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+      m_ssdFrame =
+          std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree, m_server->colorManager());
     }
     if (m_ssdFrame == nullptr) {
       return;
@@ -142,6 +143,7 @@ namespace umbriel {
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
     m_ssdFrame->setBlurLive(m_dragBlurLive);
+    m_ssdFrame->setContentSurface(rootSurface());
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();
     layoutChromeAttachment(content.width, content.height);

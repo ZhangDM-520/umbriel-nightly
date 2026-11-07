@@ -107,6 +107,7 @@ radius = 3
 # button_glyph_size = -1 # Symbol side in logical pixels, 1 to 128; -1 spans half the button.
 # button_glyph_stroke = -1 # Symbol stroke in logical pixels, 0.5 to 16; -1 is one twelfth of the button.
 # button_background = true # Show colored backgrounds behind the symbols.
+# color_source = "fixed" # "window" paints the bar with the top of the window's own content.
 
 # Optional button palette. Glyph colors also apply when button backgrounds are off.
 # [colors.title_bar]

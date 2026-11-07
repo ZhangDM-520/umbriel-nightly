@@ -54,6 +54,7 @@ button_glyph = "hover"
 button_glyph_size = -1
 button_glyph_stroke = -1
 button_background = true
+color_source = "fixed"
 ```
 
 | Key                    | Default                             | Description                                                                                                |
@@ -72,8 +73,11 @@ button_background = true
 | `button_glyph_size`    | `-1`                                | Symbol size in logical pixels, 1 to 128; `-1` is half the button.                                          |
 | `button_glyph_stroke`  | `-1`                                | Symbol line width, 0.5 to 16; `-1` is a twelfth of the button.                                             |
 | `button_background`    | `true`                              | Draw colored button backgrounds; `false` leaves only the symbols.                                          |
+| `color_source`         | `"fixed"`                           | `"fixed"` keeps `background`; `"window"` paints the bar with the top of the window's own content.          |
 
 Changes apply to open windows on reload.
+
+`color_source = "window"` paints the bar with the top 5 logical pixels of the window's own content instead of `background`, so the bar takes on the application's colour and follows it as the application repaints that edge. A window whose top edge is transparent keeps the configured `background` there, because the bar colour stays painted underneath, and the values in `[colors.title_bar]` remain the fallback for applications that draw nothing. Unfocused windows keep their own colour, dimmed over `background_unfocused`. Because the bar can be any colour the application paints, the title and the button symbols carry a dark edge, so they stay readable on light and dark windows alike. The bar mirrors the window's own buffer instead of reading pixels back, so it costs no extra work per frame beyond drawing that strip.
 
 ## Colors
 
