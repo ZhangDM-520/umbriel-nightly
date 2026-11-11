@@ -374,6 +374,17 @@ UMBRIEL_TEST(stripSourceBoxKeepsTheLeadingWidthFraction) {
   CHECK_EQ(whole.width, 400.0);
   const wlr_fbox over = titleBarStripSourceBox(full, 400, 300, {}, 400, 300, WL_OUTPUT_TRANSFORM_NORMAL, 2, 2.0);
   CHECK_EQ(over.width, 400.0);
+  // A title that is not at the leading edge samples where it sits: start and width are both fractions of the visible
+  // edge, so a right-aligned title takes the last quarter.
+  const wlr_fbox trailing =
+      titleBarStripSourceBox(full, 400, 300, {}, 400, 300, WL_OUTPUT_TRANSFORM_NORMAL, 2, 0.25, 0.75);
+  CHECK_EQ(trailing.x, 300.0);
+  CHECK_EQ(trailing.width, 100.0);
+  // A start plus a width that would run past the end stops at it.
+  const wlr_fbox clamped =
+      titleBarStripSourceBox(full, 400, 300, {}, 400, 300, WL_OUTPUT_TRANSFORM_NORMAL, 2, 0.5, 0.75);
+  CHECK_EQ(clamped.x, 300.0);
+  CHECK_EQ(clamped.width, 100.0);
 }
 
 UMBRIEL_TEST(stripSourceBoxScalesWithTheBuffer) {
