@@ -625,6 +625,8 @@ namespace umbriel {
     std::optional<int> titleBarButtonGlyphSize;
     std::optional<double> titleBarButtonGlyphStroke;
     std::optional<bool> titleBarButtonBackground;
+    // Overrides [appearance.title_bar] color_source for windows this rule matches.
+    std::optional<TitleBarColorSource> titleBarColorSource;
     // Overrides [colors.border] for windows this rule matches.
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
@@ -727,6 +729,7 @@ namespace umbriel {
           && titleBarButtonGlyphSize == other.titleBarButtonGlyphSize
           && titleBarButtonGlyphStroke == other.titleBarButtonGlyphStroke
           && titleBarButtonBackground == other.titleBarButtonBackground
+          && titleBarColorSource == other.titleBarColorSource
           && borderColorFocused == other.borderColorFocused
           && borderColorUnfocused == other.borderColorUnfocused
           && borderColorOuter == other.borderColorOuter
@@ -808,6 +811,7 @@ namespace umbriel {
     std::optional<int> titleBarButtonGlyphSize;
     std::optional<double> titleBarButtonGlyphStroke;
     std::optional<bool> titleBarButtonBackground;
+    std::optional<TitleBarColorSource> titleBarColorSource;
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
     std::optional<std::array<float, 4>> borderColorOuter;

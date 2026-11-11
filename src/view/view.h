@@ -1158,6 +1158,8 @@ namespace umbriel {
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
     Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
     Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
+    // A window rule's title_bar_color_source, which replaces [appearance.title_bar] color_source.
+    std::optional<TitleBarColorSource> m_titleBarColorSource;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
     void syncTitleBarStyle();
