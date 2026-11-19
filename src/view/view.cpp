@@ -415,6 +415,7 @@ namespace umbriel {
     if (m_workspace == workspace) {
       return;
     }
+    cancelResizeGrab();
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
@@ -632,6 +633,9 @@ namespace umbriel {
       return;
     }
     m_onActiveWorkspace = active;
+    if (!active) {
+      cancelResizeGrab();
+    }
     // The pointer grab owns visibility until it restores the window to its workspace.
     const Cursor* cursor = m_server->cursor();
     const bool dragging = cursor != nullptr && cursor->isDraggingView(this);
