@@ -328,6 +328,13 @@ namespace umbriel {
       wlr_scene_shadow* shadow = nullptr;
       wlr_scene_rect* fill = nullptr;
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
+      int clipWidth = -1;
+      int clipHeight = -1;
+      int fillWidth = -1;
+      int fillHeight = -1;
+      int fillRadius = -1;
+      std::array<float, 4> fillColor{-1.0F, -1.0F, -1.0F, -1.0F};
+      bool fillEnabled = true;
     };
 
     // One workspace in the spread's strip: a miniature (wallpaper copies plus every window's live copy) and its name.
@@ -522,7 +529,7 @@ namespace umbriel {
     bool handleShortcutKey(uint32_t keysym);
     void refreshShortcutMatches();
     void clearShortcutInput();
-    void updateShortcutAssignments();
+    bool updateShortcutAssignments();
 
     // `releaseVelocity` is the speed a gesture left behind, in overview progress per second, and is zero for every
     // other caller: it starts the zoom spring from the speed the fingers had instead of from rest.
