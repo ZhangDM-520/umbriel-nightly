@@ -480,57 +480,27 @@ namespace umbriel {
     const float presentedOpacity = view->presentedOpacity() * cardOpacity;
     const float chromeAlpha = desktopChromeAlpha();
     const Workspace* workspace = view->workspace();
-    const bool isFocused = workspace != nullptr && workspace->focusedView() == view;
-    const bool isLiveTarget = view == liveTarget;
-    const bool isDragging = &card == m_dragCard;
-    const bool isFullscreen = view->currentFullscreen();
-    const bool isMaximized = view->maximizedToEdges();
-    const bool isUrgent = view->urgent();
+    const CardLayoutKey layoutKey{
+        .geometry = geometry,
+        .worldWidth = world.width,
+        .worldHeight = world.height,
+        .zoom = z,
+        .opacity = presentedOpacity,
+        .chromeAlpha = chromeAlpha,
+        .liveTarget = view == liveTarget,
+        .focused = workspace != nullptr && workspace->focusedView() == view,
+        .dragging = &card == m_dragCard,
+        .fullscreen = view->currentFullscreen(),
+        .maximized = view->maximizedToEdges(),
+        .urgent = view->urgent(),
+    };
+    const int scaledRadius = static_cast<int>(std::lround(view->decorationCornerRadius() * z));
 
-    const bool staticUnchanged = card.layoutCached
-        && card.cachedZoom == z
-        && card.cachedGeometry.x == geometry.x
-        && card.cachedGeometry.y == geometry.y
-        && card.cachedGeometry.width == geometry.width
-        && card.cachedGeometry.height == geometry.height
-        && card.cachedWorld.width == world.width
-        && card.cachedWorld.height == world.height
-        && card.cachedOpacity == presentedOpacity
-        && card.cachedChromeAlpha == chromeAlpha
-        && card.cachedLiveTarget == isLiveTarget
-        && card.cachedFocused == isFocused
-        && card.cachedDragging == isDragging
-        && card.cachedFullscreen == isFullscreen
-        && card.cachedMaximized == isMaximized
-        && card.cachedUrgent == isUrgent;
-
-    if (staticUnchanged) {
+    if (card.cachedLayout.has_value() && *card.cachedLayout == layoutKey) {
       if (card.shadowTree != nullptr && card.shadowTree->node.enabled && card.shadowTree->node.parent != card.tree) {
         wlr_scene_node_set_position(&card.shadowTree->node, card.box.x, card.box.y);
       }
-      if (card.badge != nullptr) {
-        const auto badgeAlpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
-        const bool matched = card.shortcutMatched != SIZE_MAX;
-        const bool fits =
-            contentW >= card.badgeWidth + 2 * kBadgeMargin && contentH >= card.badgeHeight + 2 * kBadgeMargin;
-        const bool badgeOn =
-            !card.shortcut.empty() && matched && fits && !m_closing && !isDragging && badgeAlpha > 0.01F;
-        wlr_scene_node_set_enabled(&card.badge->node, badgeOn);
-        if (badgeOn) {
-          const auto inset = [](int origin, int extent, int badgeExtent, int clipStart) {
-            return std::clamp(
-                std::max(clipStart, origin) + kBadgeMargin - origin, kBadgeMargin, extent - badgeExtent - kBadgeMargin
-            );
-          };
-          wlr_scene_node_set_position(
-              &card.badge->node, inset(card.box.x, contentW, card.badgeWidth, metrics.usableBox.x),
-              inset(card.box.y, contentH, card.badgeHeight, metrics.usableBox.y)
-          );
-          wlr_scene_buffer_set_opacity(card.badgeText, badgeAlpha);
-          const std::array<float, 4> background = tint(card.badgeBackground, badgeAlpha);
-          wlr_scene_rect_set_color(card.badgeRect, background.data());
-        }
-      }
+      layoutCardBadge(card, metrics, contentW, contentH, scaledRadius);
       return;
     }
 
@@ -2450,6 +2420,9 @@ namespace umbriel {
       for (const auto& state : m_outputs) {
         state->rowScroll.snap(state->rowScroll.target());
       }
+      if (!m_closing) {
+        applyProgress();
+      }
       finishAnimation();
       return;
     }
@@ -2551,7 +2524,6 @@ namespace umbriel {
 
   void Overview::finishAnimation() {
     if (!m_closing) {
-      applyProgress();
       return;
     }
     View* focus = m_pendingFocus;
@@ -3069,6 +3041,9 @@ namespace umbriel {
   void Overview::onViewPresentationChanged(View* view) {
     if (!m_active || view == nullptr || stateForWorkspace(view->workspace()) == nullptr) {
       return;
+    }
+    if (Card* card = findCard(view)) {
+      card->cachedLayout.reset();
     }
     m_cardPresentationDirty = true;
   }

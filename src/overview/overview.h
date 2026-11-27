@@ -192,6 +192,39 @@ namespace umbriel {
     struct Card;
     struct OutputState;
 
+    struct CardLayoutKey {
+      wlr_box geometry{};
+      int worldWidth = 0;
+      int worldHeight = 0;
+      double zoom = -1.0;
+      float opacity = -1.0F;
+      float chromeAlpha = -1.0F;
+      bool liveTarget = false;
+      bool focused = false;
+      bool dragging = false;
+      bool fullscreen = false;
+      bool maximized = false;
+      bool urgent = false;
+
+      bool operator==(const CardLayoutKey& other) const {
+        return geometry.x == other.geometry.x
+            && geometry.y == other.geometry.y
+            && geometry.width == other.geometry.width
+            && geometry.height == other.geometry.height
+            && worldWidth == other.worldWidth
+            && worldHeight == other.worldHeight
+            && zoom == other.zoom
+            && opacity == other.opacity
+            && chromeAlpha == other.chromeAlpha
+            && liveTarget == other.liveTarget
+            && focused == other.focused
+            && dragging == other.dragging
+            && fullscreen == other.fullscreen
+            && maximized == other.maximized
+            && urgent == other.urgent;
+      }
+    };
+
     struct CardSurface {
       Card* card = nullptr;
       // The window whose surface tree holds `surface`: the card's own, or a dialog attached to it.
