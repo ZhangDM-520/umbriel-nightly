@@ -17,6 +17,7 @@
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/drop_target.h"
+#include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
@@ -863,6 +864,11 @@ namespace umbriel {
     m_grabButton = 0;
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
+      // A pad action that ran during the drag skipped this window because the pointer carried it. The pad applies its
+      // own presentation again now that the pointer has let go, whichever way the action went.
+      if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+        scratchpad->refreshPresentation(*view);
+      }
       // A drag abandoned outside its drop path (session lock mid-drag, the
       // toplevel-drag detach endings) never runs finishFloatMove. Settle here
       // exactly like a drop: nothing else re-clamps where the drag parked the

@@ -668,6 +668,36 @@ namespace umbriel {
     Output* destination =
         m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
     Workspace* workspace = dropWorkspace(*m_server, *view, destination);
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
+        scratchpad != nullptr && destination != nullptr) {
+      const bool fromHiddenPad = scratchpad->memberOfHiddenPad(view);
+      // A modal pad showing on the drop output adopts the window instead of the workspace underneath it. A member of a
+      // hidden pad has already left its pad with the pointer, so the visible pad adopts it; a member of a pad that is
+      // still showing roams with it instead. A lifted tab group or pin gesture keeps the workspace drop.
+      if ((!scratchpad->contains(view) || fromHiddenPad)
+          && grab->tabGroup.tabs.empty()
+          && grab->target != DragTarget::Pinned
+          && scratchpad->dropInto(view, destination, grab->sourceWorkspace, dropX, dropY)) {
+        resetMode();
+        m_server->focusView(view, FocusReason::DragDrop);
+        return;
+      }
+      // A member released while its pad is hidden leaves the pad with the pointer so it lands where released rather
+      // than vanishing with the pad. A visible pad follows the window instead.
+      if (fromHiddenPad) {
+        scratchpad->dropOut(view, destination);
+        for (View* tab : grab->tabGroup.tabs) {
+          if (tab != view && scratchpad->memberOfHiddenPad(tab)) {
+            scratchpad->dropOut(tab, destination);
+          }
+        }
+        // The window left its pad, so the drop now belongs to the workspace under the pointer: the grab still aims at
+        // the closed pad's layout. Set the workspace before refinement so a no-target area (e.g. a panel) still lands.
+        workspace = dropWorkspace(*m_server, *view, destination);
+        grab->drop = DropTarget{.workspace = workspace};
+        updateDropTarget();
+      }
+    }
     if (grab->target == DragTarget::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     } else {
