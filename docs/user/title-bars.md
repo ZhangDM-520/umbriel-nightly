@@ -127,7 +127,25 @@ minimize_glyph_hover = "#141419FF"
 | `close_glyph`, `maximize_glyph`, `minimize_glyph`                   | Button symbols at rest.                          |
 | `close_glyph_hover`, `maximize_glyph_hover`, `minimize_glyph_hover` | Button symbols while hovered or pressed.         |
 
-Symbol colors are used as given; nothing shifts them except `title_contrast`, which may replace one with black or white when it would vanish into what is behind it, as described below. A symbol is judged against its button color when the bar paints one, and against the bar itself when backgrounds are off or that button color has no alpha at all. Disabled buttons keep their idle glyph color and appear dimmed, and the contrast rule applies to them too. For symbols alone on a dark bar, pick lighter glyph colors.
+Symbol colors are used as given, except where `title_contrast` reverses one that would vanish. For symbols alone on a dark bar, pick lighter glyph colors.
+
+## Color source
+
+`color_source = "window"` mirrors a thin strip of the window's top edge instead of `background`, so the bar follows the application's color as it repaints — along with any detail drawn on that edge, such as a toolbar, tab row, or loading bar. It adds one bar-sized rectangle per window and copies that strip on each commit, without reading pixels back unless `title_contrast_sample` is enabled.
+
+`color_source = "average"` paints the bar with that strip's mean color instead, collapsing edge detail to one uniform color in the window's own color space. It reads back the strip behind the title (plus a small margin, following `title_align`) when a commit repaints that region or when bar geometry, strip height, or the title changes. Each readback finishes the frame first, is rate-limited in bursts to at most once per two commits and never closer than a few milliseconds, and waits briefly for explicit-sync readiness before reading anyway; leave it off for windows that repaint that edge every frame, such as video.
+
+`color_source_height` sets the strip height in logical pixels (`1` to `4`; default `1`). A client-drawn window that reports its own geometry keeps transparent shadows out of the strip. An adaptive fill is opaque while focused and the edge is opaque; unfocused bars dim over `background_unfocused`, and translucent edges stay translucent so blur shows through. A transparent edge keeps `background` underneath, and a window that cannot be read (protected or external-only content) keeps its last color or falls back to `[colors.title_bar]`.
+
+To set `color_source` per window while keeping the global default `"fixed"`, use `title_bar_color_source` in [Appearance rules](window-rules-appearance.md#color-source).
+
+## Contrast
+
+Because the bar can be any color the application paints, the title and the button symbols carry a dark edge in every `color_source`, so they stay readable on light and dark windows alike; `title_shadow = false` removes it from both. A bar that matches the title can still make it unreadable, so `title_contrast` replaces the title's color with black or white when it sits too close to the bar behind it, and leaves a color that already reads untouched. This applies in every `color_source`: `"fixed"` judges its palette against itself, and `"average"` its mean.
+
+Symbols drawn straight on the bar, with `button_background = false`, follow the same rule against the edge under their own button; symbols on a painted button color are judged against that color as it is painted — at its state opacity over the bar beneath it, since a disabled or idle button shows the bar through itself — disabled ones included, and one with no alpha leaves the symbol on the bar. The comparison uses the bar's color as shown: the window's own edge dimmed over `background_unfocused` when the window is inactive, and the palette showing through a translucent edge. It is made before any transparency blend over the backdrop, and a `background` with no alpha at all is never judged, since it is not what shows.
+
+`"window"` mirrors the window's pixels and knows no color of its own, so it does not reverse until `title_contrast_sample = true` reads that edge back once per change, which finishes the frame first — the cost `"window"` otherwise avoids; the same read covers each shown button that draws its symbol straight on the bar, so that symbol is judged against what sits under its own button. A transparent edge is a readable edge with no color in it, so the title is judged against the palette that shows through it; an edge that cannot be read at all keeps the last color the window gave, or leaves the title as configured if it never gave one.
 
 ## Buttons
 
