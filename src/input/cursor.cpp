@@ -1192,7 +1192,7 @@ namespace umbriel {
   }
 
   bool Cursor::beginResize(View* view, uint32_t edges, uint32_t button) {
-    if (view == nullptr || !view->mapped() || button == 0) {
+    if (view == nullptr || !view->mapped() || button == 0 || view->scheduledFullscreen() || view->currentFullscreen()) {
       return false;
     }
     if (!isPassthrough()) {
@@ -1248,9 +1248,7 @@ namespace umbriel {
       return false;
     }
     setActiveConstraint(nullptr);
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false, false);
-    }
+    view->dropMaximizedForResize();
 
     const wlr_box& presented = view->presentedBox();
     const wlr_box geometry{view->layoutX(), view->layoutY(), presented.width, presented.height};
@@ -1429,6 +1427,9 @@ namespace umbriel {
     Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
     const bool restoreResizePresentation = std::holds_alternative<FloatingResizeGrab>(m_grab);
     if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
+      // A release can land before the frame that would have applied the last motion, so apply it here: the box the
+      // user dragged to is the box the window must settle from.
+      flushResizeTarget();
       view->finishFloatingResize();
     }
     m_toplevelDrag = false;
@@ -1479,6 +1480,11 @@ namespace umbriel {
     const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
     if (grab != nullptr
         && (grab->workspace == nullptr
+            || grab->view == nullptr
+            || !grab->view->tiled()
+            || grab->view->workspace() != grab->workspace
+            || grab->view->scheduledFullscreen()
+            || grab->view->currentFullscreen()
             || grab->session == nullptr
             || grab->session->ownerLayout() != &grab->workspace->layout())) {
       resetMode();
@@ -3479,7 +3485,11 @@ namespace umbriel {
 
   void Cursor::processResize() {
     auto* grab = std::get_if<FloatingResizeGrab>(&m_grab);
-    if (grab == nullptr || grab->view == nullptr) {
+    if (grab == nullptr
+        || grab->view == nullptr
+        || !grab->view->floating()
+        || grab->view->scheduledFullscreen()
+        || grab->view->currentFullscreen()) {
       resetMode();
       return;
     }
@@ -3527,7 +3537,26 @@ namespace umbriel {
       }
     }
 
-    grab->view->resizeFloating(newRight - newLeft, newBottom - newTop);
+    // The configure goes out now, so the client's latency is unchanged. The scene catches up in flushResizeTarget,
+    // once for however many events this frame carried: the presentation is a layout pipeline, and a 200 Hz pointer
+    // would otherwise run it 200 times a second.
+    const wlr_box target{newLeft, newTop, newRight - newLeft, newBottom - newTop};
+    grab->pending = target;
+    grab->pendingValid = true;
+    grab->view->requestFloatingResize(target);
+    grab->view->scheduleFrame();
+  }
+
+  void Cursor::flushResizeTarget() {
+    auto* grab = std::get_if<FloatingResizeGrab>(&m_grab);
+    if (grab == nullptr || !grab->pendingValid) {
+      return;
+    }
+    grab->pendingValid = false;
+    if (grab->view == nullptr || !grab->view->mapped()) {
+      return;
+    }
+    grab->view->applyFloatingResize(grab->pending);
   }
 
   void Cursor::revealClickedTile(View* view) {
@@ -3903,6 +3932,10 @@ namespace umbriel {
         || grab->workspace->group() == nullptr
         || grab->workspace->group()->output() == nullptr
         || grab->view == nullptr
+        || !grab->view->tiled()
+        || grab->view->workspace() != grab->workspace
+        || grab->view->scheduledFullscreen()
+        || grab->view->currentFullscreen()
         || grab->session == nullptr) {
       resetMode();
       return;
