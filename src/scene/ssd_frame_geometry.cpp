@@ -95,6 +95,23 @@ namespace umbriel {
     return title.x;
   }
 
+  std::optional<TitleBarDragPill> titleBarOverlayDragPill(const TitleBarLayout& layout, int width, int height) {
+    if (width <= 0 || height <= 0) {
+      return std::nullopt;
+    }
+    const int pillW = kTitleBarDragPillWidth;
+    const int pillH = std::min(kTitleBarDragPillHeight, height);
+    const int hitW = pillW + 2 * kTitleBarDragPillHitPadX;
+    const int hitX = (width - hitW) / 2;
+    if (hitX < layout.title.x || hitX + hitW > layout.title.x + layout.title.width) {
+      return std::nullopt;
+    }
+    return TitleBarDragPill{
+        .visual = {(width - pillW) / 2, (height - pillH) / 2, pillW, pillH},
+        .hit = {hitX, 0, hitW, height},
+    };
+  }
+
   SampleSpan titleBarSampleSpan(int left, int width, int contentWidth) {
     if (width <= 0 || contentWidth <= 0) {
       return {};
@@ -135,7 +152,14 @@ namespace umbriel {
       if (inButton(TitleBarButton::Minimize)) {
         return {SsdFramePart::Minimize, 0};
       }
-      return overlay ? SsdFramePoint{} : SsdFramePoint{SsdFramePart::TitleBar, 0};
+      if (overlay) {
+        if (const auto pill = titleBarOverlayDragPill(layout, cw, h);
+            pill && wlr_box_contains_point(&pill->hit, x, y - top)) {
+          return {SsdFramePart::TitleBar, 0};
+        }
+        return {};
+      }
+      return {SsdFramePart::TitleBar, 0};
     }
     const int outsideHeight = overlay ? 0 : h;
     if (!resizable
