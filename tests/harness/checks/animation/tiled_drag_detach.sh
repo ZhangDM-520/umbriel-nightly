@@ -74,11 +74,9 @@ red_strip_width() {
 }
 
 write_config scrolling true true
-"$UMBRIEL" clock-freeze
 
 spawn drag-detach-left 0xFF0000FF
 spawn drag-detach-right 0xFFFF0000
-"$UMBRIEL" clock-advance 1000
 "$UMBRIEL" settle
 
 # Case 1: Scrolling layout — dragging the left tile out animates the right tile leftward via animation.windows_move.
@@ -88,16 +86,17 @@ if ((before_left > 16)); then
   exit 1
 fi
 
+"$UMBRIEL" clock-freeze
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" move 100 360 mod logo press "$BTN_LEFT" move 1200 600 -- release "$BTN_LEFT" mod none
 "$UMBRIEL" clock-advance 320
 w1=$(red_strip_width 640x8+0+10)
 "$UMBRIEL" clock-advance 40
 w2=$(red_strip_width 640x8+0+10)
 "$UMBRIEL" clock-advance 500
-"$UMBRIEL" settle
 final_left=$(red_strip_width 640x8+0+10)
 pointer_release
 "$UMBRIEL" clock-advance 1000
+"$UMBRIEL" clock-resume
 "$UMBRIEL" settle
 
 if ! ((before_left < w1 && w1 < w2 && w2 < final_left)); then
@@ -111,21 +110,21 @@ blue_center() {
 
 # Case 2: Dwindle layout — dragging the blue tile out animates the red tile's width across the output to fill the freed space.
 write_config dwindle true true
-"$UMBRIEL" clock-advance 1000
 "$UMBRIEL" settle
 
 before_w=$(red_strip_width "${OUTPUT_W}x8+0+10")
 read -r bx by <<< "$(blue_center)"
+"$UMBRIEL" clock-freeze
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" move "$bx" "$by" mod logo press "$BTN_LEFT" move 1200 600 -- move 100 600 release "$BTN_LEFT" mod none
 "$UMBRIEL" clock-advance 320
 w1=$(red_strip_width "${OUTPUT_W}x8+0+10")
 "$UMBRIEL" clock-advance 40
 w2=$(red_strip_width "${OUTPUT_W}x8+0+10")
 "$UMBRIEL" clock-advance 500
-"$UMBRIEL" settle
 final_w=$(red_strip_width "${OUTPUT_W}x8+0+10")
 pointer_release
 "$UMBRIEL" clock-advance 1000
+"$UMBRIEL" clock-resume
 "$UMBRIEL" settle
 
 if ! ((before_w < w1 && w1 < w2 && w2 < final_w)); then
@@ -135,19 +134,19 @@ fi
 
 # Case 3: Disabled windows_move/windows_resize snaps immediately.
 write_config dwindle false false
-"$UMBRIEL" clock-advance 1000
 "$UMBRIEL" settle
 
 before_snap=$(red_strip_width "${OUTPUT_W}x8+0+10")
 read -r bx by <<< "$(blue_center)"
+"$UMBRIEL" clock-freeze
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" move "$bx" "$by" mod logo press "$BTN_LEFT" move 1200 600 -- move 100 600 release "$BTN_LEFT" mod none
 "$UMBRIEL" clock-advance 50
 w_snap=$(red_strip_width "${OUTPUT_W}x8+0+10")
 "$UMBRIEL" clock-advance 500
-"$UMBRIEL" settle
 w_snap_final=$(red_strip_width "${OUTPUT_W}x8+0+10")
 pointer_release
 "$UMBRIEL" clock-advance 1000
+"$UMBRIEL" clock-resume
 "$UMBRIEL" settle
 
 if ! ((before_snap < w_snap && w_snap == w_snap_final)); then
