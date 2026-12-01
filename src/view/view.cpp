@@ -315,6 +315,8 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
+      m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
+      wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
