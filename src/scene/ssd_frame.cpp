@@ -93,6 +93,10 @@ namespace umbriel {
     m_close = wlr_scene_rect_create(m_tree, 1, 1, clear);
     m_maximize = wlr_scene_rect_create(m_tree, 1, 1, clear);
     m_minimize = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    m_dragPillHit = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    m_dragPill = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    wlr_scene_node_set_enabled(&m_dragPillHit->node, false);
+    wlr_scene_node_set_enabled(&m_dragPill->node, false);
     for (auto*& grip : m_grips) {
       grip = wlr_scene_rect_create(m_gripTree, 1, 1, clear);
     }
@@ -573,7 +577,9 @@ namespace umbriel {
     const auto& colors = config().colors.titleBar;
     const std::array<float, 4>& configured = m_focused ? colors.text : colors.textUnfocused;
     const auto background = displayedBarColor();
-    return style.titleContrast && background.has_value() ? contrastAdjusted(configured, *background) : configured;
+    return (style.titleContrast || m_geometry.titleBarIsOverlay) && background.has_value()
+        ? contrastAdjusted(configured, *background)
+        : configured;
   }
 
   wlr_buffer* SsdFrame::averageBufferFor(const std::array<float, 4>& color) {
@@ -1039,6 +1045,11 @@ namespace umbriel {
         m_minimize, colors.minimize, colors.minimizeGlyph, colors.minimizeGlyphHover, SsdFramePart::Minimize, true,
         TitleBarButton::Minimize
     );
+    if (m_dragPill->node.enabled) {
+      const float pillAlpha = m_alpha * (m_hovered == SsdFramePart::TitleBar ? 0.85F : 0.40F);
+      premultiplied(color, resolvedTitleColor(), pillAlpha);
+      wlr_scene_rect_set_color(m_dragPill, color);
+    }
     if (m_label != nullptr) {
       wlr_scene_buffer_set_opacity(m_label, m_alpha);
     }
@@ -1118,6 +1129,26 @@ namespace umbriel {
     drawButton(m_close, parts.button(TitleBarButton::Close));
     drawButton(m_maximize, parts.button(TitleBarButton::Maximize));
     drawButton(m_minimize, parts.button(TitleBarButton::Minimize));
+    const auto pill = g.titleBarIsOverlay ? titleBarOverlayDragPill(parts, g.contentWidth, h) : std::nullopt;
+    if (pill) {
+      wlr_box hit = pill->hit;
+      hit.y += top;
+      hit.height = std::min(hit.height, g.contentHeight);
+      place(m_dragPillHit, hit);
+      wlr_scene_rect_set_clipped_region(m_dragPillHit, frameClip(m_dragPillHit->node.x, m_dragPillHit->node.y));
+      wlr_scene_node_set_enabled(&m_dragPillHit->node, true);
+
+      wlr_box visual = pill->visual;
+      visual.y += top;
+      place(m_dragPill, visual);
+      m_dragPill->accepts_input = false;
+      wlr_scene_rect_set_corner_radius(m_dragPill, std::max(1, zoomed(visual.height) / 2));
+      wlr_scene_rect_set_clipped_region(m_dragPill, frameClip(m_dragPill->node.x, m_dragPill->node.y));
+      wlr_scene_node_set_enabled(&m_dragPill->node, true);
+    } else {
+      wlr_scene_node_set_enabled(&m_dragPillHit->node, false);
+      wlr_scene_node_set_enabled(&m_dragPill->node, false);
+    }
     // The configured color, or black or white when the bar behind it is too close to read.
     const std::array<float, 4> textColor = resolvedTitleColor();
     // Any bar can be any color, so the title carries a dark edge unless it is turned off. It is painted into the same
@@ -1132,7 +1163,7 @@ namespace umbriel {
     const int labelX = titleBarLabelX(parts, g.contentWidth, labelWidth, style.titleAlign);
     // Only records the spans: `refreshFill` below reads them, sees what moved, and repaints this redraw when the
     // title's or a symbol's contrast decision changes.
-    cacheSampleSpans(parts, labelX, labelWidth);
+    cacheSampleSpans(parts, pill ? pill->visual.x : labelX, pill ? pill->visual.width : labelWidth);
     if (m_labelBuffer == nullptr) {
       if (m_label != nullptr) {
         wlr_scene_node_destroy(&m_label->node);
@@ -1240,6 +1271,7 @@ namespace umbriel {
     copyRect(m_close);
     copyRect(m_maximize);
     copyRect(m_minimize);
+    copyRect(m_dragPill);
     copyBuffer(tree, m_label, m_labelBuffer);
     for (size_t index = 0; index < m_icons.size(); ++index) {
       copyBuffer(tree, m_icons[index], m_iconBuffers[index]);
