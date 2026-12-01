@@ -21,6 +21,21 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 
 `"negotiated"` leaves apps that draw their own headerbar, or open frameless windows on purpose, without a bar. X11 windows follow their decoration hints in both `"on"` and `"negotiated"`. Popups never get a bar.
 
+## Overlay title bars
+
+A `title_bar_is_overlay = true` window rule places the title bar inside the upper part of the application's content without reserving space above it. The background is transparent, title text and title-bar blur are disabled, and buttons retain their configured appearance and actions. Button symbols use `title_contrast` correction with samples from the covered application content, including when the global contrast or sampling settings are disabled. Fullscreen and tiled tab groups suppress overlay bars under the same rules as external bars.
+
+```toml
+[[window_rule]]
+match.app_id = "^my-app$"
+title_bar = "forced"
+title_bar_is_overlay = true
+```
+
+`title_bar_is_overlay` defaults to `false` and controls placement; `title_bar` controls whether the bar is visible. Rules and config reloads update open windows.
+
+Only the overlay buttons intercept pointer input and consume their clicks. Everything outside the button boxes passes directly to the application beneath the overlay, and modifier-based window moves retain their usual behavior.
+
 ## Settings
 
 ```toml
