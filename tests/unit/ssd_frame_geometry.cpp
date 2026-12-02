@@ -493,4 +493,39 @@ UMBRIEL_TEST(sampleSpanStaysInsideTheBar) {
   CHECK(!leading.empty());
 }
 
+UMBRIEL_TEST(overlayButtonsAndResizeUseClientCoordinates) {
+  const auto at = [](double x, double y) {
+    return ssdFramePointAt(480, 300, 28, 2, true, TitleBarButtonSide::Right, kAll, kDerived, x, y, 0, true);
+  };
+  CHECK_EQ(at(466, 14).part, SsdFramePart::Close);
+  CHECK_EQ(at(444, 14).part, SsdFramePart::Maximize);
+  CHECK_EQ(at(422, 14).part, SsdFramePart::Minimize);
+  CHECK_EQ(at(200, 14).part, SsdFramePart::None);
+  // Only the button boxes intercept input; the padding and gaps pass to the client.
+  CHECK_EQ(at(466, 1).part, SsdFramePart::None);
+  CHECK_EQ(at(455, 14).part, SsdFramePart::None);
+  CHECK_EQ(at(200, 28).part, SsdFramePart::None);
+  CHECK_EQ(at(200, -3).part, SsdFramePart::Resize);
+  CHECK_EQ(at(200, -3).edges, uint32_t{WLR_EDGE_TOP});
+  CHECK_EQ(at(-3, 2).edges, uint32_t{WLR_EDGE_LEFT | WLR_EDGE_TOP});
+  CHECK_EQ(at(200, -29).part, SsdFramePart::None);
+  CHECK_EQ(at(-3, 100).edges, uint32_t{WLR_EDGE_LEFT});
+  CHECK_EQ(at(483, 303).edges, uint32_t{WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM});
+  // Default (overlay = false) does not intercept client-top coordinates.
+  CHECK_EQ(
+      ssdFramePointAt(480, 300, 28, 2, true, TitleBarButtonSide::Right, kAll, kDerived, 466, 14, 0).part,
+      SsdFramePart::None
+  );
+  // Left-side overlay buttons intercept only their button boxes.
+  CHECK_EQ(
+      ssdFramePointAt(480, 300, 28, 2, true, TitleBarButtonSide::Left, kAll, kDerived, 14, 14, 0, true).part,
+      SsdFramePart::Close
+  );
+  // Short windows clamp overlay hit-testing to client height.
+  CHECK_EQ(
+      ssdFramePointAt(480, 10, 28, 2, false, TitleBarButtonSide::Right, kAll, kDerived, 466, 14, 0, true).part,
+      SsdFramePart::None
+  );
+}
+
 int main() { return RUN_TESTS(); }

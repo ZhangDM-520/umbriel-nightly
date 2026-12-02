@@ -63,7 +63,9 @@ namespace umbriel {
     // Re-reads the strip after the window committed, with the geometry the commit left behind.
     void syncContent(const wlr_box& geometry);
     bool maximizeEnabled() const { return m_maximizeEnabled; }
-    int titleBarHeight() const { return m_geometry.titleBarHeight; }
+    int titleBarVisualHeight() const { return m_geometry.titleBarHeight; }
+    bool titleBarIsOverlay() const { return m_geometry.titleBarIsOverlay; }
+    int reservedHeight() const { return m_geometry.titleBarIsOverlay ? 0 : m_geometry.titleBarHeight; }
     bool contains(const wlr_scene_node* node) const;
     SsdFramePoint pointAt(double x, double y) const;
     void snapshot(wlr_scene_tree* parent) const;

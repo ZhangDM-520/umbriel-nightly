@@ -728,9 +728,19 @@ namespace umbriel {
       m_server->refreshKeyboardShortcutsInhibitors();
     }
     const std::optional<TitleBarMode> titleBarMode = rule.titleBar;
-    if (m_titleBarMode != titleBarMode) {
+    const bool overlay = rule.titleBarIsOverlay.value_or(false);
+    if (m_titleBarMode != titleBarMode || m_titleBarIsOverlay != overlay) {
+      const bool overlayChanged = m_titleBarIsOverlay != overlay;
       m_titleBarMode = titleBarMode;
+      m_titleBarIsOverlay = overlay;
+      if (m_workspace != nullptr) {
+        m_workspace->markArrange();
+      }
       refreshTitleBar();
+      // Covers title_bar = "off" where m_ssdFrame is null and syncSsdFrame() cannot see the previous flag.
+      if (overlayChanged && m_mapped) {
+        m_server->scheduleIpcWindowsEvent();
+      }
     }
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
