@@ -69,9 +69,11 @@ home=$(window_by_title ring-cut | jq -r '.workspace' | cut -d: -f1)
 if [[ $home == HEADLESS-1 ]]; then neighbour=HEADLESS-2; else neighbour=HEADLESS-1; fi
 read -r wx wy ww wh < <(window_by_title ring-cut | jq -r '"\(.x) \(.y) \(.w) \(.h)"')
 # Park the window straddling the shared edge: 200px on each side of x=1280.
+# Freeze before input so a host stall cannot settle the sheet before sampling.
 gx=$((wx + 40))
 gy=$((wy + 40))
 dx=$((1080 - wx))
+"$UMBRIEL" clock-freeze
 pointer_hold 2560 720 move "$gx" "$gy" mod super press "$BTN_LEFT" \
   move $((gx + dx / 3)) "$gy" \
   move $((gx + 2 * dx / 3)) "$gy" \
@@ -99,7 +101,6 @@ stats() { # $1 = label: red/green counts near the shared edge on both outputs
   esac
 }
 
-"$UMBRIEL" clock-freeze
 "$UMBRIEL" clock-advance 16 > /dev/null
 stats held
 pointer_release
@@ -152,11 +153,11 @@ echo "a released sheet keeps drawing across the shared edge until the deform set
 # re-homes it onto the destination layer. Both are the release's resting
 # re-home and must wait for the settle just the same; a transfer that lands
 # immediately cuts the trailing sheet on the home side of the edge.
+"$UMBRIEL" clock-freeze
 pointer_hold 2560 720 move 1120 "$gy" mod super press "$BTN_LEFT" \
   move 1180 "$gy" \
   move 1250 "$gy" \
   move 1320 "$gy" -- release "$BTN_LEFT" mod none
-"$UMBRIEL" clock-freeze
 "$UMBRIEL" clock-advance 16 > /dev/null
 stats bheld
 pointer_release

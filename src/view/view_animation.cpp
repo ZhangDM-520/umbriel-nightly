@@ -1416,16 +1416,17 @@ namespace umbriel {
       }
       active = true;
     }
-    constexpr double kAlphaSpringSteps = 255.0;
     if (m_focusDim.tick(nowMsec)) {
-      m_focusDim.finishQuantizedSpringTail(kAlphaSpringSteps);
+      if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
+        m_focusDim.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      }
       progressed = true;
       setFadeAlpha(m_fadeAlpha);
       active = active || m_focusDim.animating();
     }
     const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
     if (opacityChanged) {
-      m_ruleOpacity.finishQuantizedSpringTail(kAlphaSpringSteps);
+      m_ruleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
     }
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
@@ -1439,7 +1440,7 @@ namespace umbriel {
       active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
     }
     if (m_modalShadeAlpha.tick(nowMsec)) {
-      m_modalShadeAlpha.finishQuantizedSpringTail(kAlphaSpringSteps);
+      m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       progressed = true;
       syncModalShade();
       active = active || m_modalShadeAlpha.animating();
@@ -1472,6 +1473,7 @@ namespace umbriel {
           const double cadenceS = refreshMhz > 0 ? 1000.0 / refreshMhz : 0.0;
           const bool stillActive = m_dragPhysics.tick(elapsed / 1000.0, cadenceS);
           active = stillActive || active;
+          progressed = true;
           if (!stillActive && !m_dragPhysics.grabbed()) {
             m_dragPhysicsMode = DragPhysicsMode::None;
           }

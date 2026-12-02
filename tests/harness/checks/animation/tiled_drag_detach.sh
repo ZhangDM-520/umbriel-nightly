@@ -29,7 +29,7 @@ gap = 0
 
 [layout.scrolling]
 default_extent_fraction = 0.5
-center_underfull_strip = false
+underfull_strip = "start"
 
 [animation]
 enabled = true
@@ -73,6 +73,12 @@ red_strip_width() {
   echo $(((pixels + 4) / 8))
 }
 
+prime_detach() {
+  # The pointer hold confirms input delivery. Draw once to start the survivor’s
+  # deferred layout animation before advancing to the first timed sample.
+  "$UMBRIEL" clock-advance 1
+}
+
 write_config scrolling true true
 
 spawn drag-detach-left 0xFF0000FF
@@ -88,6 +94,7 @@ fi
 
 "$UMBRIEL" clock-freeze
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" move 100 360 mod logo press "$BTN_LEFT" move 1200 600 -- release "$BTN_LEFT" mod none
+prime_detach
 "$UMBRIEL" clock-advance 320
 w1=$(red_strip_width 640x8+0+10)
 "$UMBRIEL" clock-advance 40
@@ -116,6 +123,7 @@ before_w=$(red_strip_width "${OUTPUT_W}x8+0+10")
 read -r bx by <<< "$(blue_center)"
 "$UMBRIEL" clock-freeze
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" move "$bx" "$by" mod logo press "$BTN_LEFT" move 1200 600 -- move 100 600 release "$BTN_LEFT" mod none
+prime_detach
 "$UMBRIEL" clock-advance 320
 w1=$(red_strip_width "${OUTPUT_W}x8+0+10")
 "$UMBRIEL" clock-advance 40
@@ -140,6 +148,7 @@ before_snap=$(red_strip_width "${OUTPUT_W}x8+0+10")
 read -r bx by <<< "$(blue_center)"
 "$UMBRIEL" clock-freeze
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" move "$bx" "$by" mod logo press "$BTN_LEFT" move 1200 600 -- move 100 600 release "$BTN_LEFT" mod none
+prime_detach
 "$UMBRIEL" clock-advance 50
 w_snap=$(red_strip_width "${OUTPUT_W}x8+0+10")
 "$UMBRIEL" clock-advance 500

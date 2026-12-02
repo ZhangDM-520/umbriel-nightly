@@ -534,9 +534,8 @@ namespace umbriel {
   }
 
   TitleBarColorSource SsdFrame::colorSource() const {
-    return m_geometry.titleBarIsOverlay
-        ? TitleBarColorSource::Window
-        : m_colorSourceOverride.value_or(m_style.colorSource);
+    return m_geometry.titleBarIsOverlay ? TitleBarColorSource::Window
+                                        : m_colorSourceOverride.value_or(m_style.colorSource);
   }
 
   std::optional<std::array<float, 4>> SsdFrame::barFillColor() const {

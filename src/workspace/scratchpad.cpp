@@ -951,6 +951,7 @@ namespace umbriel {
       return;
     }
 
+    Cursor* cursor = m_server->cursor();
     bool geometryChanged = false;
     bool movedEntry = false;
     for (auto& [name, scratchpad] : m_scratchpads) {

@@ -94,6 +94,7 @@ default_floating = true
 default_floating_size_px = { width = 400, height = 300 }
 default_position = { x = 100, y = 100, anchor = "top_left" }
 blur = ${1:-false}
+blur_ignore_alpha = 0.0
 EOF
   "$UMBRIEL" msg config-reload > /dev/null
 }
@@ -303,6 +304,7 @@ default_floating = true
 default_floating_size_px = { width = 400, height = 300 }
 default_position = { x = 100, y = 100, anchor = "top_left" }
 blur = false
+blur_ignore_alpha = 0.0
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 mkfifo "$UMBRIEL_RUNTIME_DIR/background-blur-anim.fifo"
