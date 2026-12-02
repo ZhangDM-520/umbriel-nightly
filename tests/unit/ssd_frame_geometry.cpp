@@ -528,4 +528,38 @@ UMBRIEL_TEST(overlayButtonsAndResizeUseClientCoordinates) {
   );
 }
 
+UMBRIEL_TEST(overlayDragPillGeometryAndHitTest) {
+  const auto at = [](int cw, int ch, TitleBarButtonSide side, double x, double y) {
+    return ssdFramePointAt(cw, ch, 28, 2, true, side, kAll, kDerived, x, y, 0, true).part;
+  };
+  // Wide bar: center-top pill hits TitleBar; outside its hit box passes through to the client.
+  const auto layout = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived);
+  const auto pill = titleBarOverlayDragPill(layout, 480, 28);
+  CHECK(pill.has_value());
+  CHECK_EQ(pill->visual.width, kTitleBarDragPillWidth);
+  CHECK_EQ(pill->visual.height, kTitleBarDragPillHeight);
+  CHECK_EQ(pill->visual.x, (480 - kTitleBarDragPillWidth) / 2);
+  CHECK_EQ(pill->hit.x, (480 - kTitleBarDragPillWidth) / 2 - kTitleBarDragPillHitPadX);
+  CHECK_EQ(pill->hit.width, kTitleBarDragPillWidth + 2 * kTitleBarDragPillHitPadX);
+  CHECK_EQ(at(480, 300, TitleBarButtonSide::Right, 240, 14), SsdFramePart::TitleBar);
+  CHECK_EQ(at(480, 300, TitleBarButtonSide::Right, pill->hit.x, 1), SsdFramePart::TitleBar);
+  CHECK_EQ(at(480, 300, TitleBarButtonSide::Right, pill->hit.x - 1, 14), SsdFramePart::None);
+  CHECK_EQ(at(480, 300, TitleBarButtonSide::Right, pill->hit.x + pill->hit.width, 14), SsdFramePart::None);
+  // Left-side buttons keep the same centered pill.
+  CHECK_EQ(at(480, 300, TitleBarButtonSide::Left, 240, 14), SsdFramePart::TitleBar);
+  // Narrow bar where the pill would collide with buttons hides the pill.
+  const auto narrow = titleBarLayout(160, 28, TitleBarButtonSide::Right, kAll, kDerived);
+  CHECK(!titleBarOverlayDragPill(narrow, 160, 28).has_value());
+  CHECK_EQ(at(160, 300, TitleBarButtonSide::Right, 80, 14), SsdFramePart::None);
+  // Short windows clip the pill hit-test to client height.
+  CHECK_EQ(
+      ssdFramePointAt(480, 10, 28, 2, false, TitleBarButtonSide::Right, kAll, kDerived, 240, 5, 0, true).part,
+      SsdFramePart::TitleBar
+  );
+  CHECK_EQ(
+      ssdFramePointAt(480, 10, 28, 2, false, TitleBarButtonSide::Right, kAll, kDerived, 240, 14, 0, true).part,
+      SsdFramePart::None
+  );
+}
+
 int main() { return RUN_TESTS(); }
