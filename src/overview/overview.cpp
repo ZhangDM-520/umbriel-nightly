@@ -315,7 +315,7 @@ namespace umbriel {
     wlr_scene_tree_set_clip(card.tree, nullptr);
     float cardOpacity = 1.0F;
     if (&card == m_dragCard) {
-      cardOpacity = config().appearance.dragOpacity;
+      cardOpacity = view->dragOpacity();
     } else if (card.transient) {
       cardOpacity = card.transient->fadeFrom * static_cast<float>(std::clamp(1.0 - m_progress, 0.0, 1.0));
     }

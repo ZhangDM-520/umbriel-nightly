@@ -233,6 +233,7 @@ namespace umbriel {
     int titleBarHeight() const;
     int titleBarVisualHeight() const;
     bool titleBarIsOverlay() const { return m_titleBarIsOverlay; }
+    float dragOpacity() const;
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
@@ -1119,6 +1120,9 @@ namespace umbriel {
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
     void syncTitleBarColors();
+    Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
+    std::optional<double> m_ruleDragOpacity;
+    void syncTitleBarStyle();
     int m_chromeContentWidth = 0;
     int m_chromeContentHeight = 0;
     bool m_tabHidden = false;
