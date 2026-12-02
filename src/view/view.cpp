@@ -417,6 +417,7 @@ namespace umbriel {
     if (m_workspace == workspace) {
       return;
     }
+    cancelResizeGrab();
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
@@ -635,6 +636,7 @@ namespace umbriel {
     }
     m_onActiveWorkspace = active;
     if (!active) {
+      cancelResizeGrab();
       // The deferral only protects visible displaced pixels. A view parked under
       // the shared drag tree cannot travel or hide with its workspace, so land it
       // before the workspace stops presenting it.

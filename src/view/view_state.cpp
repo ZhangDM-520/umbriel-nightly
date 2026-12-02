@@ -122,6 +122,9 @@ namespace umbriel {
       return;
     }
 
+    if (maximized || m_floatingMaximized || scheduledMaximized()) {
+      cancelResizeGrab();
+    }
     // Record the target before cancelSizeAnimation synchronizes the current presentation back through the workspace.
     m_floatingMaximized = maximized;
     m_remaximizeOnTile = maximized;
@@ -186,7 +189,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || !m_floatingMaximized || m_workspace == nullptr || scheduledFullscreen()) {
       return;
     }
-    if (m_server->cursor()->isDraggingView(this)) {
+    if (sizeGrabActive()) {
       return;
     }
     const wlr_box box = floatingMaximizedBox(floatingUsableArea());
@@ -381,6 +384,7 @@ namespace umbriel {
     if (!roleInitialized() || maximized == m_maximizedToEdges) {
       return;
     }
+    cancelResizeGrab();
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);
@@ -697,6 +701,7 @@ namespace umbriel {
         || pinned == m_pinned) {
       return;
     }
+    cancelResizeGrab();
     if (pinned) {
       m_restoreTiledAfterUnpin = m_tiled;
       if (m_tiled) {
@@ -796,6 +801,7 @@ namespace umbriel {
     if (m_tiled == wantTiled) {
       return;
     }
+    cancelResizeGrab();
     // A window shows before it joins the layout, which cannot hold a hidden tile.
     if (!floating && m_minimized) {
       setMinimized(false);
@@ -1023,6 +1029,9 @@ namespace umbriel {
     assert(!attached());
     if (fullscreen) {
       abandonMinimizeTransition();
+    }
+    if (fullscreen || scheduledFullscreen() || currentFullscreen()) {
+      cancelResizeGrab();
     }
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
