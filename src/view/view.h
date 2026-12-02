@@ -480,6 +480,9 @@ namespace umbriel {
     void cancelPositionAnimation();
     void snapPosition(int x, int y);
     void animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve);
+    // Fade a window in as it leaves a scratchpad for its workspace: the second half of the fade that removed it. Bound
+    // to the scratchpad event even though its pad membership is already gone.
+    void beginScratchpadRestoreFade(int durationMs, const AnimationCurve& curve);
     // Fade the window out and, for `popin`, collapse it toward the configured anchor. The node stays enabled until the
     // fade lands, so the window is seen leaving; the reveal plays the same timeline in reverse.
     void beginMinimizeConceal();
@@ -715,6 +718,9 @@ namespace umbriel {
     bool fullscreenOpaque() const;
     // The lifecycle fade runs through a whole-window shader, so buffers and borders stay opaque under it.
     bool fadeComposited() const;
+    // The event the fade binds and eases with: the pad's while the view belongs to one, the lifecycle's otherwise, or
+    // the one a scratchpad restore set for the fade it is running.
+    AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
@@ -1252,6 +1258,8 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // True while a scratchpad restore fade runs, so the fade keeps the scratchpad event after membership is cleared.
+    bool m_scratchpadRestoreFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     AnimatedValue m_focusDim{1.0};
