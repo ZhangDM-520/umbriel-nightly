@@ -1214,8 +1214,14 @@ namespace umbriel {
       } else {
         syncFloatingResizePosition();
         adoptFloatingClientSize();
-        // Enable + clip through the current presentation owner.
-        syncOwnedPresentation();
+        if (sizeGrabTracksPointer()) {
+          // The grab owns the presented box, so a commit at a different size cannot change it: the client's buffer
+          // is all that moved, and the scene helper reset the crop for it.
+          reapplyGrabbedCrop();
+        } else {
+          // Enable + clip through the current presentation owner.
+          syncOwnedPresentation();
+        }
       }
     } else {
       updateBlur();
@@ -1260,6 +1266,7 @@ namespace umbriel {
     if (m_ssdFrame != nullptr) {
       m_ssdFrame->syncContent(geometryBox());
     }
+    // The tick a resize waits for: the client has answered a configure with a buffer of a new size.
     if (Ipc* ipc = m_server->ipc()) {
       ipc->notifyWindowCommitted();
     }
