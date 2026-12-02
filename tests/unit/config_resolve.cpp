@@ -614,6 +614,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   app.focusOnActivate = false;
   app.vrr = VrrMode::Disabled;
   app.allowTearing = false;
+  app.supersample = false;
   app.allowShortcutsInhibit = false;
   app.hdr = umbriel::HdrMode::Off;
   app.defaultPosition = umbriel::WindowPosition{
@@ -629,6 +630,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   title.focusOnActivate = true;
   title.vrr = VrrMode::Always;
   title.allowTearing = true;
+  title.supersample = true;
   title.allowShortcutsInhibit = true;
   title.hdr = umbriel::HdrMode::On;
   title.defaultPinned = false;
@@ -657,6 +659,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   CHECK(resolved.focusOnActivate && *resolved.focusOnActivate);
   CHECK(resolved.vrr == VrrMode::Always);
   CHECK(resolved.allowTearing && *resolved.allowTearing);
+  CHECK(resolved.supersample && *resolved.supersample);
   CHECK(resolved.allowShortcutsInhibit && *resolved.allowShortcutsInhibit);
   CHECK(resolved.hdr == umbriel::HdrMode::On);
 
@@ -666,6 +669,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   CHECK(appOnly.defaultScrollingColumnOrder && *appOnly.defaultScrollingColumnOrder == 20);
   CHECK(appOnly.vrr == VrrMode::Disabled);
   CHECK(appOnly.allowTearing && !*appOnly.allowTearing);
+  CHECK(appOnly.supersample && !*appOnly.supersample);
   CHECK(appOnly.allowShortcutsInhibit && !*appOnly.allowShortcutsInhibit);
   CHECK(appOnly.hdr == umbriel::HdrMode::Off);
 
@@ -887,6 +891,48 @@ UMBRIEL_TEST(windowRulesMergeBorderColorsLastWriterWins) {
   CHECK(merged.borderColorOuter && (*merged.borderColorOuter)[2] == 0.3F);
 }
 
+UMBRIEL_TEST(windowRulesMergeTitleBarColors) {
+  Config config;
+  WindowRule first;
+  first.appIdPatterns.add("^foot$");
+  first.titleBarBackground = std::array<float, 4>{0.2F, 0.3F, 0.4F, 1.0F};
+  first.titleBarClose = std::array<float, 4>{0.9F, 0.1F, 0.1F, 1.0F};
+  config.windowRules.push_back(std::move(first));
+
+  WindowRule second;
+  second.titlePatterns.add("override");
+  second.titleBarText = std::array<float, 4>{0.8F, 0.8F, 0.8F, 1.0F};
+  config.windowRules.push_back(std::move(second));
+
+  const auto merged = umbriel::resolveWindowRules(config, "foot", "override", std::nullopt, ContentType::None, {}, 0);
+  const auto colors = umbriel::resolveTitleBarColors(config.colors.titleBar, merged);
+  CHECK(colors.background == (std::array<float, 4>{0.2F, 0.3F, 0.4F, 1.0F}));
+  CHECK(colors.close == (std::array<float, 4>{0.9F, 0.1F, 0.1F, 1.0F}));
+  CHECK(colors.text == (std::array<float, 4>{0.8F, 0.8F, 0.8F, 1.0F}));
+  CHECK(colors.backgroundUnfocused == config.colors.titleBar.backgroundUnfocused);
+}
+
+UMBRIEL_TEST(windowRulesMergeAndClampAppearanceOverrides) {
+  Config config;
+  WindowRule first;
+  first.appIdPatterns.add("^foot$");
+  first.dragOpacity = 0.4;
+  first.titleBarHeight = 20;
+  first.titleBarButtonSize = 50;         // exceeds height 20 -> clamped to 20
+  first.titleBarButtonGlyphSize = 0;     // clamped to 1
+  first.titleBarButtonGlyphStroke = 0.1; // clamped to 0.5
+  config.windowRules.push_back(std::move(first));
+
+  const auto resolved = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
+  CHECK(resolved.dragOpacity && *resolved.dragOpacity == 0.4);
+
+  const auto style = umbriel::resolveTitleBarStyle(config.appearance.titleBar, resolved);
+  CHECK_EQ(style.height, 20);
+  CHECK_EQ(style.buttonSize, 20);
+  CHECK_EQ(style.buttonGlyphSize, 1);
+  CHECK_EQ(style.buttonGlyphStroke, 0.5);
+}
+
 UMBRIEL_TEST(windowRulesMatchContentTypesAndComposeSelectors) {
   Config config;
 
@@ -968,6 +1014,11 @@ UMBRIEL_TEST(windowRulesMatchWindowStateSelectors) {
   scratchpadRule.opacity = 0.9;
   config.windowRules.push_back(std::move(scratchpadRule));
 
+  WindowRule fullscreenRule;
+  fullscreenRule.matchFullscreen = true;
+  fullscreenRule.allowTearing = true;
+  config.windowRules.push_back(std::move(fullscreenRule));
+
   WindowRule maximizedRule;
   maximizedRule.matchMaximized = true;
   maximizedRule.borderWidth = 0;
@@ -977,6 +1028,11 @@ UMBRIEL_TEST(windowRulesMatchWindowStateSelectors) {
   CHECK(!tiled.opacity);
   CHECK(!tiled.blur);
   CHECK(!tiled.borderWidth);
+  CHECK(!tiled.allowTearing);
+
+  const auto fullscreen =
+      umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.fullscreen = true}, 0);
+  CHECK(fullscreen.allowTearing && *fullscreen.allowTearing);
 
   const auto maximized =
       umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.maximized = true}, 0);
@@ -1361,6 +1417,27 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   const auto blankNamespace = umbriel::resolveLayerRules(config, "", umbriel::LayerShellLayer::Top, 0);
   CHECK(blankNamespace.blur && *blankNamespace.blur);
   CHECK(!umbriel::resolveLayerRules(config, std::nullopt, umbriel::LayerShellLayer::Top, 0).blur);
+}
+
+UMBRIEL_TEST(layerRulesResolveSupersample) {
+  Config config;
+  CHECK(!umbriel::resolveLayerRules(config, "overlay", umbriel::LayerShellLayer::Overlay, 0).supersample);
+
+  LayerRule optOut;
+  optOut.namespacePatterns.add("^overlay$");
+  optOut.supersample = false;
+  config.layerRules.push_back(std::move(optOut));
+
+  const auto resolved = umbriel::resolveLayerRules(config, "overlay", umbriel::LayerShellLayer::Overlay, 0);
+  CHECK(resolved.supersample && !*resolved.supersample);
+  CHECK(!umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, 0).supersample);
+
+  LayerRule optIn;
+  optIn.namespacePatterns.add("^overlay$");
+  optIn.supersample = true;
+  config.layerRules.push_back(std::move(optIn));
+  const auto later = umbriel::resolveLayerRules(config, "overlay", umbriel::LayerShellLayer::Overlay, 0);
+  CHECK(later.supersample && *later.supersample);
 }
 
 UMBRIEL_TEST(layerRulesAcceptSeveralNamespacePatterns) {

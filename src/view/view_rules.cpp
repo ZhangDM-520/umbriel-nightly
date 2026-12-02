@@ -10,6 +10,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
 #include "server/server.h"
 #include "view/size_hints.h"
@@ -507,7 +508,7 @@ namespace umbriel {
         const bool wasActivated = m_activated;
         assignedScratchpad = scratchpadManager->assignAutomatic(
             this, *scratchpadTarget, targetOutput,
-            ScratchpadManager::AutomaticAdmission{
+            ScratchpadManager::AdmissionOptions{
                 .restoreOutput = targetOutput,
                 .restoreWorkspace = targetWorkspace,
                 .focusOrigin = currentOutput(),
@@ -577,6 +578,7 @@ namespace umbriel {
           height = size[1];
         }
         if (width > 0 && height > 0) {
+          cancelResizeGrab();
           requestFloatingSize(width, height);
           placeInUsableArea(std::nullopt, std::array{width, height});
         }
@@ -594,6 +596,7 @@ namespace umbriel {
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && floatingPositionChanged) {
       if (!m_tiled) {
+        cancelResizeGrab();
         placeInUsableArea(rule.defaultPosition);
       } else {
         m_pendingFloatingPosition = rule.defaultPosition;
@@ -651,6 +654,7 @@ namespace umbriel {
     return {
         .focused = m_borderFocusedState,
         .floating = !m_tiled,
+        .fullscreen = scheduledFullscreen(),
         .maximized = scheduledMaximized(),
         .maximizedToEdges = m_maximizedToEdges,
         .pinned = m_pinned,
@@ -725,14 +729,57 @@ namespace umbriel {
       m_allowShortcutsInhibit = allowed;
       m_server->refreshKeyboardShortcutsInhibitors();
     }
+    if (rule.supersample != m_appliedSupersampleRule) {
+      m_appliedSupersampleRule = rule.supersample;
+      refreshScaleHints();
+    }
     const std::optional<TitleBarMode> titleBarMode = rule.titleBar;
-    if (m_titleBarMode != titleBarMode) {
+    const bool overlay = rule.titleBarIsOverlay.value_or(false);
+    if (m_titleBarMode != titleBarMode || m_titleBarIsOverlay != overlay) {
+      const bool overlayChanged = m_titleBarIsOverlay != overlay;
       m_titleBarMode = titleBarMode;
+      m_titleBarIsOverlay = overlay;
+      if (m_workspace != nullptr) {
+        m_workspace->markArrange();
+      }
       refreshTitleBar();
+      // Covers title_bar = "off" where m_ssdFrame is null and syncSsdFrame() cannot see the previous flag.
+      if (overlayChanged && m_mapped) {
+        m_server->scheduleIpcWindowsEvent();
+      }
     }
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();
+    }
+    // syncSsdFrame runs before a reload applies the rules, so a change has to reach an existing frame here too.
+    if (m_titleBarColorSource != rule.titleBarColorSource) {
+      m_titleBarColorSource = rule.titleBarColorSource;
+      if (m_ssdFrame != nullptr) {
+        m_ssdFrame->setColorSource(m_titleBarColorSource);
+      }
+    }
+    const Config::Colors::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
+    if (m_titleBarColors != titleBarColors) {
+      m_titleBarColors = titleBarColors;
+      syncTitleBarColors();
+    }
+    const Config::Appearance::TitleBar titleBarStyle = resolveTitleBarStyle(config().appearance.titleBar, rule);
+    if (m_titleBarStyle != titleBarStyle) {
+      const bool heightChanged = m_titleBarStyle.height != titleBarStyle.height;
+      m_titleBarStyle = titleBarStyle;
+      syncTitleBarStyle();
+      if (heightChanged) {
+        refreshTitleBar();
+      }
+    }
+    m_ruleDragOpacity = rule.dragOpacity;
+    if (m_server->cursor() != nullptr && m_server->cursor()->isDraggingView(this)) {
+      const float targetDragOpacity = dragOpacity();
+      if (m_dragOpacity != targetDragOpacity) {
+        m_dragOpacity = targetDragOpacity;
+        setFadeAlpha(m_fadeAlpha);
+      }
     }
     // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
     const bool ringChanged = m_decoration.applyRule(rule);

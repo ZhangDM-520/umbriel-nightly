@@ -161,6 +161,7 @@ namespace umbriel {
     ViewSurfaceWatch* watch;
     watch = wl_container_of(listener, watch, commit);
     watch->view->syncContentType(watch->surface);
+    watch->view->syncClientBlur(watch->surface);
   }
 
   void View::onViewSurfaceNewSubsurface(wl_listener* listener, void* data) {
@@ -408,7 +409,7 @@ namespace umbriel {
             : currentOutput();
         assignedScratchpad = scratchpad->assignAutomatic(
             this, *rule.defaultScratchpad, restoreOutput,
-            ScratchpadManager::AutomaticAdmission{
+            ScratchpadManager::AdmissionOptions{
                 .restoreOutput = restoreOutput,
                 .restoreWorkspace = restoreWorkspace,
                 .focusOrigin = restoreOutput,
@@ -438,7 +439,7 @@ namespace umbriel {
             : currentOutput();
         assignedLaunchScratchpad = scratchpad->assignAutomatic(
             this, m_launchScratchpad, restoreOutput,
-            ScratchpadManager::AutomaticAdmission{
+            ScratchpadManager::AdmissionOptions{
                 .restoreOutput = restoreOutput,
                 .restoreWorkspace = restoreWorkspace,
                 .focusOrigin = restoreOutput,
@@ -771,7 +772,15 @@ namespace umbriel {
     m_heldSnapshotMasked = false;
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
-    m_dragPhysics = DragPhysics{};
+    resetDragPhysics();
+    // Land the resting tree so a later remap cannot reappear unclipped under the
+    // drag tree. homeTree() is authoritative: the states above are already stripped.
+    const bool needsRehome = m_pendingHomeParent != nullptr || m_sceneTree->node.parent == m_server->dragTree();
+    m_releaseRehomeArmed = false;
+    m_pendingHomeParent = nullptr;
+    if (needsRehome) {
+      setSceneParent(homeTree());
+    }
     // The window slots leave with the snapshot; a remap binds them again.
     if (m_effects.needsSurface()) {
       wlr_surface* surface = rootSurface();
@@ -936,6 +945,8 @@ namespace umbriel {
     }
     m_contentType = next;
     m_server->scheduleIpcWindowsEvent();
+    // Game and video content skip the supersample.
+    refreshScaleHints();
     if (m_mapped) {
       if (!m_initialContentTypeRulesSettled && next != ContentType::None) {
         m_initialContentTypeRulesSettled = true;
@@ -1141,9 +1152,11 @@ namespace umbriel {
         const bool opensTabbed = openingLayout.tabs.defaultDisplay == ColumnDisplay::Tabbed
             || rule.defaultColumnDisplay.value_or(ColumnDisplay::Normal) == ColumnDisplay::Tabbed;
         if (!wantMaximizeToEdges
+            && !rule.titleBarIsOverlay.value_or(false)
             && wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
             && !opensTabbed) {
-          initial.height = std::max(1, initial.height - config().appearance.titleBar.height);
+          initial.height =
+              std::max(1, initial.height - rule.titleBarHeight.value_or(config().appearance.titleBar.height));
         }
         const SizeHints hints = sizeHints();
         const int width =
@@ -1163,8 +1176,9 @@ namespace umbriel {
         m_pendingFloatingPosition = rule.defaultPosition;
       } else {
         if (wantMaximized) {
-          const int barHeight = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
-              ? config().appearance.titleBar.height
+          const int barHeight = !rule.titleBarIsOverlay.value_or(false)
+                  && wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
+              ? rule.titleBarHeight.value_or(config().appearance.titleBar.height)
               : 0;
           const wlr_box box = floatingMaximizedBox(
               openingUsableArea(targetOutput), wantMaximizeToEdges, barHeight,
@@ -1201,8 +1215,14 @@ namespace umbriel {
       } else {
         syncFloatingResizePosition();
         adoptFloatingClientSize();
-        // Enable + clip through the current presentation owner.
-        syncOwnedPresentation();
+        if (sizeGrabTracksPointer()) {
+          // The grab owns the presented box, so a commit at a different size cannot change it: the client's buffer
+          // is all that moved, and the scene helper reset the crop for it.
+          reapplyGrabbedCrop();
+        } else {
+          // Enable + clip through the current presentation owner.
+          syncOwnedPresentation();
+        }
       }
     } else {
       updateBlur();
@@ -1243,6 +1263,11 @@ namespace umbriel {
         m_server->scheduleIpcWindowsEvent();
       }
     }
+    // An adaptive title bar shows the top of this surface, so a repaint of that edge has to reach it with no reload.
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->syncContent(geometryBox());
+    }
+    // The tick a resize waits for: the client has answered a configure with a buffer of a new size.
     if (Ipc* ipc = m_server->ipc()) {
       ipc->notifyWindowCommitted();
     }
@@ -1276,7 +1301,7 @@ namespace umbriel {
     for (wl_listener* listener :
          {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
           &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_setDecorations}) {
+          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xFrameExtentsChanged, &m_setDecorations}) {
       removeListener(*listener);
     }
     m_sceneTree->node.data = nullptr;

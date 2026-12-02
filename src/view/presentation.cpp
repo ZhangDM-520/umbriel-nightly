@@ -139,7 +139,7 @@ namespace umbriel {
   // Buffer crop
   void ViewPresentation::applyCrop(
       wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& geometry, const wlr_box& content,
-      const wlr_box& surfaceClip
+      const wlr_box& surfaceClip, ShrinkSampling shrink
   ) const {
     if (geometry.width <= 0 || geometry.height <= 0 || content.width <= 0 || content.height <= 0) {
       return;
@@ -152,6 +152,7 @@ namespace umbriel {
       const wlr_box* clip;
       double scaleX;
       double scaleY;
+      ShrinkSampling shrink;
     } ctx{
         tree,
         surface,
@@ -160,6 +161,7 @@ namespace umbriel {
         &surfaceClip,
         static_cast<double>(content.width) / geometry.width,
         static_cast<double>(content.height) / geometry.height,
+        shrink,
     };
 
     wlr_scene_node_for_each_buffer(
@@ -178,7 +180,8 @@ namespace umbriel {
           int height = 0;
           wlr_scene_surface_get_size(sceneSurface, &width, &height);
           if (surf == ctx.rootSurface) {
-            const wlr_fbox src = croppedSourceBox(base, *ctx.geometry, *ctx.content, *ctx.clip, width, height);
+            const wlr_fbox src =
+                croppedSourceBox(base, *ctx.geometry, *ctx.content, *ctx.clip, width, height, ctx.shrink);
             if (src.width <= 0 || src.height <= 0) {
               return;
             }
@@ -232,6 +235,37 @@ namespace umbriel {
         },
         surface
     );
+  }
+
+  wlr_box minimizeCollapseBox(const wlr_box& resting, double scale, const wlr_box& usable, MinimizeAnchor anchor) {
+    const double factor = std::clamp(scale, 0.0, 1.0);
+    wlr_box collapsed = resting;
+    collapsed.width = std::max(1, static_cast<int>(std::lround(resting.width * factor)));
+    collapsed.height = std::max(1, static_cast<int>(std::lround(resting.height * factor)));
+    switch (anchor) {
+    case MinimizeAnchor::Center:
+      // The scaled box keeps the resting centre.
+      collapsed.x = resting.x + (resting.width - collapsed.width) / 2;
+      collapsed.y = resting.y + (resting.height - collapsed.height) / 2;
+      break;
+    case MinimizeAnchor::Left:
+      collapsed.x = usable.x;
+      collapsed.y = usable.y + (usable.height - collapsed.height) / 2;
+      break;
+    case MinimizeAnchor::Right:
+      collapsed.x = usable.x + usable.width - collapsed.width;
+      collapsed.y = usable.y + (usable.height - collapsed.height) / 2;
+      break;
+    case MinimizeAnchor::TopCenter:
+      collapsed.x = usable.x + (usable.width - collapsed.width) / 2;
+      collapsed.y = usable.y;
+      break;
+    case MinimizeAnchor::BottomCenter:
+      collapsed.x = usable.x + (usable.width - collapsed.width) / 2;
+      collapsed.y = usable.y + usable.height - collapsed.height;
+      break;
+    }
+    return collapsed;
   }
 
 } // namespace umbriel

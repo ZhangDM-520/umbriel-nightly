@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/animation.h"
+#include "view/presented_crop.h"
 
 extern "C" {
 #include <wlr/util/box.h>
@@ -70,7 +71,7 @@ namespace umbriel {
     // alone cannot express this, because it crops 1:1 and caps the destination at the committed surface size.
     void applyCrop(
         wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& geometry, const wlr_box& content,
-        const wlr_box& surfaceClip
+        const wlr_box& surfaceClip, ShrinkSampling shrink
     ) const;
     // Undo applyCrop: real buffer size, no source box.
     void resetCrop(wlr_scene_tree* tree, wlr_surface* surface) const;
@@ -88,5 +89,10 @@ namespace umbriel {
     bool m_fullscreenSized = false;
     bool m_fullscreenOpaque = true;
   };
+
+  // The box a minimizing window collapses to: `resting` scaled to `scale`, with `center` holding the resting centre
+  // and the other anchors putting that edge of the scaled box on the matching edge of `usable`. Never smaller than one
+  // pixel, so the presented box stays valid at every scale.
+  wlr_box minimizeCollapseBox(const wlr_box& resting, double scale, const wlr_box& usable, MinimizeAnchor anchor);
 
 } // namespace umbriel

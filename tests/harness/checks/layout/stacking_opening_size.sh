@@ -86,7 +86,8 @@ check_frame() {
   ((x >= 5 && y >= top + 33 && x + w + 5 <= 1280 && y + h + 5 <= 720)) \
     || { echo "$title: frame escaped the usable area: $w $h $x $y (top $top)"; exit 1; }
   grim "$image"
-  read -r sx sy < <(awk -v x="$((x + 20))" -v y="$((y - 14))" -v scale="$scale" 'BEGIN {printf "%d %d\n", x * scale, y * scale}')
+  # Sample the fill past the title text and before the window buttons.
+  read -r sx sy < <(awk -v x="$((x + w / 2))" -v y="$((y - 14))" -v scale="$scale" 'BEGIN {printf "%d %d\n", x * scale, y * scale}')
   read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$image" pixel "$sx" "$sy")
   ((r > 240 && g < 15 && b > 240)) || { echo "$title: title bar is missing: $r $g $b"; exit 1; }
   read -r sx sy < <(awk -v x="$((x + w + 2))" -v y="$((y + h + 2))" -v scale="$scale" 'BEGIN {printf "%d %d\n", x * scale, y * scale}')

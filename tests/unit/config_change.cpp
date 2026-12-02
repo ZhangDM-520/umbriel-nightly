@@ -217,6 +217,24 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
 }
 
+UMBRIEL_TEST(aRenderScaleChangeRefreshesSurfaceScalePolicy) {
+  Config before;
+  before.outputs.push_back({});
+  before.outputs.back().name = "DP-1";
+  before.outputs.back().scale = 1.25;
+
+  Config after = before;
+  after.outputs[0].renderScale = 2.0;
+
+  CHECK(ConfigChange::between(before, after).outputs);
+  CHECK(ConfigEffects::between(before, after).surfaceScalePolicy);
+  CHECK(!ConfigEffects::between(before, after).outputState);
+  // Dropping the key again must re-notify clients back to the logical scale.
+  CHECK(ConfigChange::between(after, before).outputs);
+  CHECK(ConfigEffects::between(after, before).surfaceScalePolicy);
+  CHECK(!ConfigEffects::between(after, before).outputState);
+}
+
 UMBRIEL_TEST(windowOpacityTimingRefreshesPresentationWithoutLayoutChanges) {
   Config before;
   Config after = before;
@@ -888,6 +906,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   Config changedFloatingMatcher = forcedByRule;
   changedFloatingMatcher.windowRules[0].matchFloating = true;
   CHECK(ConfigEffects::between(forcedByRule, changedFloatingMatcher).tearingPolicy);
+
+  Config changedFullscreenMatcher = forcedByRule;
+  changedFullscreenMatcher.windowRules[0].matchFullscreen = true;
+  CHECK(ConfigEffects::between(forcedByRule, changedFullscreenMatcher).tearingPolicy);
 
   Config changedMaximizedMatcher = forcedByRule;
   changedMaximizedMatcher.windowRules[0].matchMaximized = true;

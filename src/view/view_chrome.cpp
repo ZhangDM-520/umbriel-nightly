@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
+#include "server/background_effect.h"
 #include "server/server.h"
 #include "view/view.h"
 
@@ -32,13 +33,19 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  int View::titleBarHeight() const {
+  int View::titleBarHeight() const { return m_titleBarIsOverlay ? 0 : titleBarVisualHeight(); }
+
+  int View::titleBarVisualHeight() const {
     if (!wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode))
         || scheduledFullscreen()
         || (m_tiled && m_workspace != nullptr && m_workspace->inTabGroup(this))) {
       return 0;
     }
-    return config().appearance.titleBar.height;
+    return m_titleBarStyle.height;
+  }
+
+  float View::dragOpacity() const {
+    return static_cast<float>(m_ruleDragOpacity.value_or(config().appearance.dragOpacity));
   }
 
   bool View::wantsTitleBar(TitleBarMode mode) const {
@@ -104,15 +111,22 @@ namespace umbriel {
     if (!m_mapped) {
       return;
     }
-    const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
-    if (previousHeight != titleBarHeight()) {
-      if (m_workspace != nullptr) {
-        m_workspace->markArrange();
-      }
+    const int previousReservedHeight = m_ssdFrame != nullptr ? m_ssdFrame->reservedHeight() : 0;
+    const int previousVisualHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarVisualHeight() : 0;
+    const bool previousOverlay = m_ssdFrame != nullptr && m_ssdFrame->titleBarIsOverlay();
+    if (previousReservedHeight != titleBarHeight() && m_workspace != nullptr) {
+      m_workspace->markArrange();
+    }
+    if (previousReservedHeight != titleBarHeight()
+        || previousVisualHeight != titleBarVisualHeight()
+        || previousOverlay != m_titleBarIsOverlay) {
       m_server->scheduleIpcWindowsEvent();
     }
-    if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
-      m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+    if ((titleBarVisualHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
+      m_ssdFrame = std::make_unique<SsdFrame>(
+          chromeParent(), TabLabelCache::shared(), m_sceneTree, m_server->colorManager(),
+          wl_display_get_event_loop(m_server->display())
+      );
     }
     if (m_ssdFrame == nullptr) {
       return;
@@ -122,6 +136,7 @@ namespace umbriel {
         && hints.maxWidth == hints.minWidth
         && hints.maxHeight > 0
         && hints.maxHeight == hints.minHeight;
+    m_ssdFrame->setColorSource(m_titleBarColorSource);
     m_ssdFrame->setTitle(title() != nullptr ? title() : "");
     m_ssdFrame->setResizable(!m_tiled);
     m_ssdFrame->setMaximizeEnabled(!fixed);
@@ -129,9 +144,12 @@ namespace umbriel {
     m_ssdFrame->setMaximized(scheduledMaximized() || floatingMaximized());
     m_ssdFrame->setFocused(m_borderFocusedState);
     m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
+    m_ssdFrame->setColors(m_titleBarColors);
+    m_ssdFrame->setStyle(m_titleBarStyle);
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
     m_ssdFrame->setBlurLive(m_server->cursor() != nullptr && m_server->cursor()->isDraggingView(this));
+    m_ssdFrame->setContentSurface(rootSurface(), geometryBox());
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();
     layoutChromeAttachment(content.width, content.height);
@@ -153,6 +171,18 @@ namespace umbriel {
       }
     }
     m_ssdFrame->setButtons(std::span(shown.data(), count));
+  }
+
+  void View::syncTitleBarColors() {
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setColors(m_titleBarColors);
+    }
+  }
+
+  void View::syncTitleBarStyle() {
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setStyle(m_titleBarStyle);
+    }
   }
 
   bool View::decorated() const { return m_decoration.bordersVisible(); }
@@ -185,6 +215,9 @@ namespace umbriel {
       const double target = focused || !m_mapped || !animation.enabled || !dim.enabled ? 1.0 : 1.0 - dim.dim;
       if (m_mapped && focusChanged && animation.enabled && dim.enabled) {
         m_focusDim.retarget(target, dim.durationMs, dim.curve);
+        if (const Output* out = currentOutput()) {
+          m_focusDim.seedStartMsec(out->latestVblankMsec());
+        }
         scheduleFrame();
       } else {
         m_focusDim.snap(target);
@@ -273,6 +306,7 @@ namespace umbriel {
       m_workspace->tabs().memberChanged(this);
     }
     m_server->scheduleIpcWindowsEvent();
+    syncAnimationEffects();
   }
 
   View::ClientSize View::chromeContentSize() const {
@@ -360,6 +394,33 @@ namespace umbriel {
     return m_fadeAlpha * m_overviewOpacity * static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0));
   }
 
+  float View::surfaceBlurAlpha() const {
+    // A client request is its own opt-in, so the rule's blur fade must not gate it; a window with a rule keeps the
+    // rule's fade. Both paths still follow the lifecycle fade and the overview dim.
+    const bool clientBlur =
+        m_clientBlurRequested && config().appearance.blur.enabled && config().appearance.blur.clientRequests;
+    return clientBlur ? m_fadeAlpha * m_overviewOpacity : blurAlpha();
+  }
+
+  void View::syncClientBlur(wlr_surface* surface) {
+    if (surface == nullptr || surface != rootSurface() || m_server->backgroundEffect() == nullptr) {
+      return;
+    }
+    const pixman_region32_t* committed = m_server->backgroundEffect()->region(surface);
+    const bool requested = committed != nullptr;
+    const bool changed =
+        requested != m_clientBlurRequested || (requested && !pixman_region32_equal(committed, &m_clientBlurRegion));
+    if (!changed) {
+      return;
+    }
+    pixman_region32_clear(&m_clientBlurRegion);
+    if (committed != nullptr) {
+      pixman_region32_copy(&m_clientBlurRegion, committed);
+    }
+    m_clientBlurRequested = requested;
+    updateBlur();
+  }
+
   void View::updateBlur(int contentWidth, int contentHeight) {
     UMBRIEL_ZONE("View::updateBlur");
     if (m_ssdFrame != nullptr) {
@@ -375,9 +436,27 @@ namespace umbriel {
     // Content and its backdrop share a square seam below the title bar.
     const fx_corner_radii corners =
         titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius);
+    // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
+    const pixman_region32_t* clientRegion =
+        m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
+    m_clientBlurRequested = clientRegion != nullptr;
+    const wlr_box geometry = geometryBox();
+    // An owned or grabbed presentation stretches the committed geometry over the node; otherwise the buffer is drawn
+    // 1:1 from its own origin, which a fullscreen offset shifts and a tile crop keeps.
+    const bool stretched = layoutPresentationOwned() || sizeGrabActive();
+    const ClientBlurRegion clientBlur{
+        .region = clientRegion,
+        .source = stretched ? geometry
+                            : wlr_box{
+                                  geometry.x - m_presentation.offsetX(),
+                                  geometry.y - m_presentation.offsetY(),
+                                  contentWidth,
+                                  contentHeight,
+                              },
+    };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometryBox(), corners, nullptr, effectiveOpacity(), blurAlpha(),
-        blurOptions()
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
+        blurOptions(), clientBlur
     );
   }
 
@@ -407,6 +486,9 @@ namespace umbriel {
     applyCornerRadius();
     updateBlur();
     updateShadow();
+    // The border effect gate reads decorated(); refresh it even when no
+    // animation is progressing.
+    syncAnimationEffects();
   }
 
   void View::updateBorderGeometry() {
@@ -451,7 +533,8 @@ namespace umbriel {
         .contentHeight = contentHeight,
         .borderInset = borderInset(),
         .cornerRadius = m_maximizedToEdges ? 0 : decorationCornerRadius(),
-        .titleBarHeight = titleBarHeight(),
+        .titleBarHeight = titleBarVisualHeight(),
+        .titleBarIsOverlay = m_titleBarIsOverlay,
         .scale = output != nullptr ? output->wlr()->scale : 1.0F,
         .suppressed = !m_mapped || scheduledFullscreen() || currentFullscreen(),
     };

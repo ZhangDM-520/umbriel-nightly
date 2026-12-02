@@ -30,7 +30,17 @@ bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer);
 
 // Whether the saved optimized blur is valid, encoded SDR and matches this
 // output buffer's size and effect format.
-bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer);
+bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur);
+
+struct fx_renderer_stats {
+  uint64_t alloc_count;
+  uint64_t live_scratch_bytes;
+  uint64_t live_cache_bytes;
+};
+
+void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);
+struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* renderer);
+uint64_t fx_framebuffer_bytes(const struct fx_framebuffer* fb);
 
 struct fx_pixel_format {
   uint32_t drm_format;
@@ -260,18 +270,7 @@ struct fx_renderer {
     struct border_shader border;
     struct quad_grad_round_shader quad_grad_round;
 
-    struct tex_shader tex_rgba;
-    struct tex_shader tex_rgbx;
-    struct tex_shader tex_ext;
-    struct tex_shader tex_effects_rgba;
-    struct tex_shader tex_effects_rgbx;
-    struct tex_shader tex_effects_ext;
-    struct tex_shader tex_clamp_rgba;
-    struct tex_shader tex_clamp_rgbx;
-    struct tex_shader tex_clamp_ext;
-    struct tex_shader tex_clamp_effects_rgba;
-    struct tex_shader tex_clamp_effects_rgbx;
-    struct tex_shader tex_clamp_effects_ext;
+    struct tex_shader tex[SHADER_SOURCE_TEXTURE_EXTERNAL + 1][2][2][2]; // source, effects, crop clamp, box
     struct output_shader output;
 
     struct box_shadow_shader box_shadow;
@@ -296,6 +295,7 @@ struct fx_renderer {
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
   bool split_blur_composite_for_test;
+  struct fx_renderer_stats stats;
   struct fx_effect_shader* animation_shadow_horizontal;
   struct fx_effect_shader* animation_shadow_vertical;
 

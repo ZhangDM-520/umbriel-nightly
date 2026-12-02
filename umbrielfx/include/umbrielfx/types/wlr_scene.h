@@ -139,6 +139,11 @@ struct wlr_scene_tree {
   struct wl_list children; // wlr_scene_node.link
 };
 
+struct wlr_scene_surface_scale {
+  double hint;
+  bool supersampled; // Explicit render scale above the logical output scale.
+};
+
 /** The root scene-graph node. */
 struct wlr_scene {
   struct wlr_scene_tree tree;
@@ -170,7 +175,36 @@ struct wlr_scene {
     float background_color[4];
     size_t capture_protected_nodes;
     bool capture_policy_failed;
+
+    // May be NULL: the scale clients should render at for a surface presented
+    // on a given output (its render scale, which may depend on the surface).
+    struct wlr_scene_surface_scale (*preferred_scale_provider)(
+        struct wlr_output* output, struct wlr_surface* surface, void* data
+    );
+    void* preferred_scale_provider_data;
   } WLR_PRIVATE;
+};
+
+/** Inputs of the scene surface geometry pipeline, snapshotted at the last
+ * reconfigure. Lets the expensive opaque/clip/color math be skipped when a
+ * commit changes none of them. */
+struct wlr_scene_surface_geom {
+  bool applied; // the scene buffer currently shows the results computed from these inputs
+  struct wlr_box clip;
+  double scale;
+  int width, height; // surface-local
+  int buffer_width, buffer_height;
+  enum wl_output_transform transform;
+  struct wlr_fbox src_box; // pre-clip buffer source box
+  enum wlr_color_encoding color_encoding;
+  enum wlr_color_range color_range;
+  pixman_region32_t opaque; // surface opaque region snapshot
+  // Scene buffer geometry as the last apply left it. Compared against the live
+  // buffer so an external writer of src_box or the dest size (the view layer's
+  // crop) misses the cache and heals on the next commit instead of being
+  // silently overwritten by a skipped apply.
+  struct wlr_fbox applied_src_box;
+  int applied_dest_width, applied_dest_height;
 };
 
 /** A scene-graph node displaying a single surface. */
@@ -189,6 +223,8 @@ struct wlr_scene_surface {
     struct wl_listener frame_done;
     struct wl_listener surface_destroy;
     struct wl_listener surface_commit;
+
+    struct wlr_scene_surface_geom geom;
   } WLR_PRIVATE;
 };
 
@@ -597,6 +633,24 @@ void wlr_scene_set_gamma_control_manager_v1(
 void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_manager_v1* manager);
 
 /**
+ * Overrides the preferred client scale derived when a surface's outputs
+ * change. `get` answers with the scale clients should render at for the given
+ * output; non-positive hints exclude that output from the derivation. A
+ * scene without a provider is a render-only mirror: it keeps output membership
+ * for frame pacing but publishes no scale hints to its surfaces' clients.
+ */
+void wlr_scene_set_preferred_scale_provider(
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    void* data
+);
+
+/** Re-send client scale hints, using fallback_output before a surface enters an output. */
+void wlr_scene_notify_surface_scale(
+    struct wlr_scene* scene, struct wlr_surface* surface, struct wlr_output* fallback_output
+);
+
+/**
  * Add a node displaying nothing but its children.
  */
 struct wlr_scene_tree* wlr_scene_tree_create(struct wlr_scene_tree* parent);
@@ -1001,6 +1055,14 @@ void wlr_scene_buffer_set_buffer_with_options(
     struct wlr_scene_buffer* scene_buffer, struct wlr_buffer* buffer,
     const struct wlr_scene_buffer_set_buffer_options* options
 );
+
+/**
+ * Marks a client buffer as safe for in-place shm damage even though another scene buffer keeps a lock on it, the way
+ * wlr_scene_surface marks its own lock, and returns the client buffer to undo the mark with. Returns NULL when
+ * `buffer` is not a client buffer, or is a single-pixel buffer whose color the scene caches.
+ */
+struct wlr_client_buffer* umbrielfx_scene_buffer_ignore_client_lock(struct wlr_buffer* buffer);
+void umbrielfx_scene_buffer_drop_ignored_client_lock(struct wlr_client_buffer* buffer);
 
 /**
  * Sets the buffer's opaque region. This is an optimization hint used to

@@ -30,6 +30,7 @@
 #include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
+#include "server/background_effect.h"
 #include "server/color_manager.h"
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
@@ -74,7 +75,7 @@ namespace umbriel {
     // Security-context clients only receive reviewed, ordinary application
     // protocols. New globals stay unavailable until they are classified here.
     // [[security_context_rule]] widens the set for matching clients.
-    constexpr std::array<std::string_view, 33> kAllowedSecurityContextGlobals{
+    constexpr std::array<std::string_view, 34> kAllowedSecurityContextGlobals{
         "wl_shm",
         "wl_drm",
         "zwp_linux_dmabuf_v1",
@@ -108,6 +109,7 @@ namespace umbriel {
         "wl_seat",
         "wp_cursor_shape_manager_v1",
         "zwp_text_input_manager_v3",
+        "ext_background_effect_manager_v1",
     };
 
     bool isAllowedSecurityContextGlobal(std::string_view interface) {
@@ -821,6 +823,19 @@ namespace umbriel {
       throw std::runtime_error(std::string("umbrielfx scene helpers are not linked correctly: ") + mismatch);
     }
     m_scene = wlr_scene_create();
+    // Surface scale hints carry each output's render scale, not its own scale:
+    // clients supersample while the scene samples down to the `scale` raster.
+    wlr_scene_set_preferred_scale_provider(
+        m_scene,
+        [](wlr_output* output, wlr_surface* surface, void* data) -> wlr_scene_surface_scale {
+          auto* server = static_cast<Server*>(data);
+          const Output* bound = server->outputFromWlr(output);
+          // Unbound outputs are capture mirrors and must not drive hints.
+          return bound != nullptr ? bound->surfaceRenderScale(surface)
+                                  : wlr_scene_surface_scale{.hint = -1.0, .supersampled = false};
+        },
+        this
+    );
     if (linuxDmabuf != nullptr) {
       wlr_scene_set_linux_dmabuf_v1(m_scene, linuxDmabuf);
     }
@@ -829,6 +844,13 @@ namespace umbriel {
       if (!m_colorManager->valid()) {
         throw std::runtime_error("failed to create color-management manager");
       }
+    }
+    // Client-requested backdrop blur (ext_background_effect_v1). Created after
+    // the compositor so ext-background-effect's surfaces can be looked up, and
+    // before any client can bind it.
+    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display);
+    if (m_backgroundEffect->global() == nullptr) {
+      throw std::runtime_error("failed to create ext-background-effect manager");
     }
     const Config::Appearance::Blur& blur = config().appearance.blur;
     wlr_scene_set_blur_data(
@@ -1224,6 +1246,7 @@ namespace umbriel {
     m_drmLeaseManager.reset();
     m_colorManager.reset();
     m_dmabufImplicitBarrier.reset();
+    m_backgroundEffect.reset();
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();

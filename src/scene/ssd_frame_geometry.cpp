@@ -6,6 +6,7 @@
 
 extern "C" {
 #include <wlr/util/edges.h>
+#include <wlr/util/transform.h>
 }
 
 namespace umbriel {
@@ -94,19 +95,49 @@ namespace umbriel {
     return title.x;
   }
 
+  std::optional<TitleBarDragPill> titleBarOverlayDragPill(const TitleBarLayout& layout, int width, int height) {
+    if (width <= 0 || height <= 0) {
+      return std::nullopt;
+    }
+    const int pillW = kTitleBarDragPillWidth;
+    const int pillH = std::min(kTitleBarDragPillHeight, height);
+    const int hitW = pillW + 2 * kTitleBarDragPillHitPadX;
+    const int hitX = (width - hitW) / 2;
+    if (hitX < layout.title.x || hitX + hitW > layout.title.x + layout.title.width) {
+      return std::nullopt;
+    }
+    return TitleBarDragPill{
+        .visual = {(width - pillW) / 2, (height - pillH) / 2, pillW, pillH},
+        .hit = {hitX, 0, hitW, height},
+    };
+  }
+
+  SampleSpan titleBarSampleSpan(int left, int width, int contentWidth) {
+    if (width <= 0 || contentWidth <= 0) {
+      return {};
+    }
+    const int clampedLeft = std::clamp(left, 0, contentWidth);
+    const int right = std::clamp(left + width, clampedLeft, contentWidth);
+    return {clampedLeft, right - clampedLeft};
+  }
+
   SsdFramePoint ssdFramePointAt(
       int cw, int ch, int h, int b, bool resizable, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
-      const TitleBarButtonGeometry& geometry, double x, double y, int radius
+      const TitleBarButtonGeometry& geometry, double x, double y, int radius, bool overlay
   ) {
     if (cw <= 0 || ch <= 0 || h < 0) {
       return {};
     }
-    if (x >= 0 && x < cw && y >= -h && y < 0) {
+    const int top = overlay ? 0 : -h;
+    if (x >= 0 && x < cw && y >= top && y < std::min(ch, top + h)) {
       const TitleBarLayout layout = titleBarLayout(cw, h, side, shown, geometry, radius);
-      const auto inButton = [&layout, x, cw](TitleBarButton button) {
+      const auto inButton = [&layout, x, y, top, overlay, cw](TitleBarButton button) {
         const std::optional<wlr_box>& box = layout.button(button);
         if (!box) {
           return false;
+        }
+        if (overlay) {
+          return wlr_box_contains_point(&*box, x, y - top);
         }
         const int left = std::max(0, box->x - layout.gap / 2);
         const int right = std::min(cw, box->x + box->width + (layout.gap + 1) / 2);
@@ -121,12 +152,20 @@ namespace umbriel {
       if (inButton(TitleBarButton::Minimize)) {
         return {SsdFramePart::Minimize, 0};
       }
+      if (overlay) {
+        if (const auto pill = titleBarOverlayDragPill(layout, cw, h);
+            pill && wlr_box_contains_point(&pill->hit, x, y - top)) {
+          return {SsdFramePart::TitleBar, 0};
+        }
+        return {};
+      }
       return {SsdFramePart::TitleBar, 0};
     }
+    const int outsideHeight = overlay ? 0 : h;
     if (!resizable
         || x < -b - kSsdResizeBand
         || x >= cw + b + kSsdResizeBand
-        || y < -h - b - kSsdResizeBand
+        || y < -outsideHeight - b - kSsdResizeBand
         || y >= ch + b + kSsdResizeBand) {
       return {};
     }
@@ -137,7 +176,7 @@ namespace umbriel {
     if (x >= cw) {
       edges |= WLR_EDGE_RIGHT;
     }
-    if (y < -h) {
+    if (y < -outsideHeight) {
       edges |= WLR_EDGE_TOP;
     }
     if (y >= ch) {
@@ -147,7 +186,7 @@ namespace umbriel {
       return {};
     }
     if ((edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      if (y < -h - b + kSsdResizeCorner) {
+      if (y < -outsideHeight - b + kSsdResizeCorner) {
         edges |= WLR_EDGE_TOP;
       }
       if (y >= ch + b - kSsdResizeCorner) {
@@ -167,5 +206,68 @@ namespace umbriel {
 
   wlr_box contentBoxInTile(const wlr_box& tile, int titleBarHeight) {
     return {tile.x, tile.y + titleBarHeight, tile.width, std::max(1, tile.height - titleBarHeight)};
+  }
+
+  wlr_fbox titleBarStripSourceBox(
+      const wlr_fbox& source, int bufferWidth, int bufferHeight, const wlr_box& geometry, int surfaceWidth,
+      int surfaceHeight, uint32_t transform, int logicalHeight, double widthFraction, double startFraction
+  ) {
+    // The whole transform, flip bit included: a flip moves which buffer pixels the geometry maps to, while only a
+    // quarter turn swaps the buffer's dimensions.
+    const auto full = static_cast<wl_output_transform>(transform);
+    const auto rotation = static_cast<wl_output_transform>(transform & 3U);
+    const bool quarterTurn = rotation == WL_OUTPUT_TRANSFORM_90 || rotation == WL_OUTPUT_TRANSFORM_270;
+    // The whole buffer as it shows upright on screen: a quarter turn swaps its dimensions.
+    const double uprightWidth = quarterTurn ? bufferHeight : bufferWidth;
+    const double uprightHeight = quarterTurn ? bufferWidth : bufferHeight;
+    if (source.width <= 0.0
+        || source.height <= 0.0
+        || uprightWidth <= 0.0
+        || uprightHeight <= 0.0
+        || surfaceWidth <= 0
+        || surfaceHeight <= 0) {
+      return {};
+    }
+    // Upright first: the window geometry is in surface coordinates, and a quarter turn puts surface x on buffer y, so
+    // cropping the buffer box before the turn would take the offset off the wrong axis.
+    wlr_fbox visible = source;
+    if (full != WL_OUTPUT_TRANSFORM_NORMAL) {
+      wlr_fbox_transform(&visible, &source, full, bufferWidth, bufferHeight);
+    }
+    // The surface's coordinates stretch over exactly `visible`, so the geometry scales into it. A window geometry that
+    // is empty, or that misses the visible part, leaves the whole surface visible.
+    const double scaleX = visible.width / static_cast<double>(surfaceWidth);
+    const double scaleY = visible.height / static_cast<double>(surfaceHeight);
+    if (geometry.width > 0 && geometry.height > 0) {
+      const double left = std::max(visible.x, visible.x + geometry.x * scaleX);
+      const double top = std::max(visible.y, visible.y + geometry.y * scaleY);
+      const double right = std::min(visible.x + visible.width, visible.x + (geometry.x + geometry.width) * scaleX);
+      const double bottom = std::min(visible.y + visible.height, visible.y + (geometry.y + geometry.height) * scaleY);
+      if (right > left && bottom > top) {
+        visible = {left, top, right - left, bottom - top};
+      }
+    }
+    // Only the part under the title when the caller samples rather than mirrors it: the title is much narrower than
+    // the bar, and each readback pixel costs a finished frame.
+    if (startFraction > 0.0 || widthFraction < 1.0) {
+      const double start = std::clamp(startFraction, 0.0, 1.0);
+      visible.x += visible.width * start;
+      visible.width = std::max(0.0, visible.width * std::clamp(widthFraction, 0.0, 1.0 - start));
+    }
+    // Cap after the floor: a viewport can make the source shorter than a buffer pixel, which inverts clamp()'s bounds.
+    const double thickness = std::min(visible.height, std::max(1.0, static_cast<double>(logicalHeight) * scaleY));
+    const wlr_fbox strip{visible.x, visible.y, visible.width, thickness};
+    wlr_fbox inBuffer = strip;
+    if (full != WL_OUTPUT_TRANSFORM_NORMAL) {
+      wlr_fbox_transform(&inBuffer, &strip, wlr_output_transform_invert(full), uprightWidth, uprightHeight);
+    }
+    // Keep the box inside the buffer: the scene refuses a negative origin, and overshoot samples outside it.
+    const double right = std::min(inBuffer.x + inBuffer.width, static_cast<double>(bufferWidth));
+    const double bottom = std::min(inBuffer.y + inBuffer.height, static_cast<double>(bufferHeight));
+    inBuffer.x = std::clamp(inBuffer.x, 0.0, static_cast<double>(bufferWidth));
+    inBuffer.y = std::clamp(inBuffer.y, 0.0, static_cast<double>(bufferHeight));
+    inBuffer.width = std::max(0.0, right - inBuffer.x);
+    inBuffer.height = std::max(0.0, bottom - inBuffer.y);
+    return inBuffer;
   }
 } // namespace umbriel
