@@ -157,6 +157,8 @@ Omit `position` to place outputs automatically from left to right. Explicitly po
 
 `render_scale` separates what things look like from what Wayland clients render at, the way macOS handles HiDPI. With `scale = 1.35` and `render_scale = 2.0`, clients are asked to render at 2.0 and the compositor samples their buffers down to the output's `scale` raster, which smooths text and fine detail on low-ppi and non-RGB-subpixel panels. Logical geometry is unchanged: windows keep their `scale` sizes, and the output still advertises `scale` so client interfaces size as before.
 
+Setting `render_scale` above `scale` also enables linear-light area filtering for those Wayland surfaces when they shrink into the output. Source footprints up to 4:1 on both axes use area filtering within the scene's existing crop bounds. Larger footprints and window-capture mirrors use their usual sampling.
+
 Which windows render at `render_scale`:
 
 | Window                                                                                       | Renders at                                                                 |

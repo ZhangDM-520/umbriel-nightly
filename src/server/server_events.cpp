@@ -869,6 +869,12 @@ namespace umbriel {
     if (effects.surfaceScalePolicy || effects.outputState) {
       refreshSurfaceScales();
     }
+    if (effects.surfaceScalePolicy) {
+      // A client may keep its existing buffer when the sampling policy changes.
+      for (const auto& output : m_outputs) {
+        output->scheduleFullFrame();
+      }
+    }
     if (effects.directScanoutPolicy) {
       for (const auto& output : m_outputs) {
         output->applyDirectScanoutConfig();
