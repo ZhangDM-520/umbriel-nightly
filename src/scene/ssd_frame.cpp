@@ -306,7 +306,7 @@ namespace umbriel {
       // A bare symbol is judged against the edge under its own button, which a mirrored bar can colour differently
       // from the title's span. A button that paints its own colour never reads that edge, so it adds no span. The
       // button boxes are in the bar's coordinates, like the label.
-      const auto& colors = config().colors.titleBar;
+      const auto& colors = m_titleBarColors;
       const bool backgrounds = config().appearance.titleBar.buttonBackground;
       const auto symbolOnBar = [&](TitleBarButton which) {
         if (m_geometry.titleBarIsOverlay || !backgrounds) {
@@ -359,9 +359,17 @@ namespace umbriel {
     return 0;
   }
 
+  void SsdFrame::setColors(const Config::Colors::TitleBar& colors) {
+    if (m_titleBarColors == colors) {
+      return;
+    }
+    m_titleBarColors = colors;
+    redraw();
+  }
+
   void SsdFrame::updateBlur() {
     const auto& cfg = config().appearance.blur;
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_titleBarColors;
     const float backgroundAlpha = (m_focused ? colors.background : colors.backgroundUnfocused)[3];
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
     const bool enabled = !m_geometry.titleBarIsOverlay
@@ -524,7 +532,7 @@ namespace umbriel {
   }
 
   std::optional<std::array<float, 4>> SsdFrame::barFillColor() const {
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_titleBarColors;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     switch (colorSource()) {
     case TitleBarColorSource::Average:
@@ -546,7 +554,7 @@ namespace umbriel {
     if (m_geometry.titleBarIsOverlay) {
       return fill;
     }
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_titleBarColors;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     const bool dimmed = colorSource() != TitleBarColorSource::Fixed && !m_focused;
     return asShownBarColor(fill, dimmed ? kAdaptiveUnfocusedOpacity : 1.0F, palette);
@@ -566,7 +574,7 @@ namespace umbriel {
       return std::nullopt;
     }
     if (sample.state == StripSample::State::Empty) {
-      const auto& colors = config().colors.titleBar;
+      const auto& colors = m_titleBarColors;
       return m_focused ? colors.background : colors.backgroundUnfocused;
     }
     return displayedBarColor();
@@ -574,7 +582,7 @@ namespace umbriel {
 
   std::array<float, 4> SsdFrame::resolvedTitleColor() const {
     const auto& style = config().appearance.titleBar;
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_titleBarColors;
     const std::array<float, 4>& configured = m_focused ? colors.text : colors.textUnfocused;
     const auto background = displayedBarColor();
     return (style.titleContrast || m_geometry.titleBarIsOverlay) && background.has_value()
@@ -981,7 +989,7 @@ namespace umbriel {
     if (refreshFill(false)) {
       return;
     }
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_titleBarColors;
     const auto& style = config().appearance.titleBar;
     const bool backgrounds = style.buttonBackground;
     float color[4];
@@ -1298,6 +1306,7 @@ namespace umbriel {
       frame->m_samples = m_samples;
       frame->setColorSource(m_colorSourceOverride);
       frame->setContentSurface(m_content, m_contentGeometry);
+      frame->setColors(m_titleBarColors);
       frame->reloadConfig();
     }
   }
