@@ -12,7 +12,7 @@ The 24-member replay uses `upstream/main` at `ec129eb5`, retains the renderer wo
 
 | #  | Branch                                | PR                    | Owner        | State             | Note                                                                                          |
 | -- | ------------------------------------- | --------------------- | ------------ | ----------------- | --------------------------------------------------------------------------------------------- |
-| 1  | `feat/cli-completions`                | #806                  | `cli`        | merged            | C7 retired at the branch                                                                      |
+| 1  | `feat/cli-completions`                | #806                  | `cli`        | merged            | C7 retired at the branch. C23 adds arrange completion.                                        |
 | 3  | `feat/scratchpad-blur-strength`       | —                     | `scratchpad` | **C15**           | shares `docs/user/animation.md` with 4 and 17                                                 |
 | 4  | `floating-minimize-animation`         | #733                  | `minimize`   | **C1, C2**        | standing resolutions below                                                                    |
 | 5  | `titlebar-adaptive-color`             | #735                  | `titlebar`   | merged            | shares `view_lifecycle.cpp` with 16                                                           |
@@ -195,6 +195,10 @@ Finish the minimize timeline before evaluating the quantized focus, rule-opacity
 Keep target-cell rounding for alpha springs, skip early termination when a layer or focus-dim effect preset is bound, and retain focus-dim seeding from the latest output vblank.
 
 The scratch framebuffer pool replaces the retired branches’ offscreen buffer sets. Preserve the bounded effect culling and scanout contract in the design guide and document the shared pool’s allocation and eviction behavior.
+
+### C23 — CLI completion and upstream workspace arrange
+
+Upstream adds the single-argument `workspace-arrange` action while row 1 supplies exhaustive argument handling for shell completions. Offer the layout templates from the registry, excluding stacking as the parser does. The completion unit covers accepted templates and the single argument limit.
 
 ## Gate
 

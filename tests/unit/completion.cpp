@@ -189,6 +189,13 @@ UMBRIEL_TEST(argumentVocabularyParsesThroughTheGrammar) {
   checkAllParse("session-quit", quit);
 }
 
+UMBRIEL_TEST(workspaceArrangeOffersOnlyValidTemplates) {
+  const std::vector<std::string> templates = complete({"msg", "workspace-arrange", ""});
+  CHECK_EQ(templates, (std::vector<std::string>{"scrolling", "dwindle", "master"}));
+  checkAllParse("workspace-arrange", templates);
+  CHECK(complete({"msg", "workspace-arrange", "master", ""}).empty());
+}
+
 UMBRIEL_TEST(toggleSequenceOffersEachRemainingModeOnce) {
   const std::vector<std::string> fresh = complete({"msg", "workspace-set-layout", "toggle", ""});
   CHECK_EQ(fresh.size(), umbriel::layoutModes().size());

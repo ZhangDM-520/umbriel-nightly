@@ -262,6 +262,7 @@ namespace umbriel {
       case ActionArgKind::OptionalWindowId:
       case ActionArgKind::WindowRegion:
       case ActionArgKind::ColumnDisplay:
+      case ActionArgKind::ArrangeLayout:
       case ActionArgKind::TabIndex:
       case ActionArgKind::SkipConfirmation:
       case ActionArgKind::WindowEffectSet:
@@ -427,6 +428,15 @@ namespace umbriel {
       case ActionArgKind::SkipConfirmation:
         if (index == 0) {
           emit(kSkipConfirmationWord, "quit without the on-screen confirmation");
+        }
+        return CompletionOutcome::Candidates;
+      case ActionArgKind::ArrangeLayout:
+        if (index == 0) {
+          for (const auto& choice : layoutModes()) {
+            if (choice.value != LayoutMode::Stacking) {
+              emit(choice.name, "layout template");
+            }
+          }
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::LayoutMode: {
