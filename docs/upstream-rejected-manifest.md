@@ -14,7 +14,7 @@ Each row is a closed, unmerged upstream pull request. The decline quote is what 
 | [noctalia-dev/umbriel#559](https://github.com/noctalia-dev/umbriel/pull/559) | `perf(view): skip settled views in the animation tick's effect sync`        | 2026-10-25 | "the interactive scenario shows no difference. In exchange, every path outside the tick that stops a view animation now has to call `syncAnimationEffects()` itself" | 1       |
 | [noctalia-dev/umbriel#560](https://github.com/noctalia-dev/umbriel/pull/560) | `perf(scene): skip unchanged geometry work in the surface reconfigure`      | 2026-10-25 | "by your own numbers the end-to-end gain is inside the noise floor. In exchange, `surface_apply_geometry` now has to stay a pure function of the snapshotted inputs" | 1       |
 
-Seven commits in total, merged with `--no-ff` so each thread keeps its own tip. The branch base at the time of writing is `upstream/main 2ccaa789`, merged in rather than rebased.
+Seven commits in total, merged with `--no-ff` so each thread keeps its own tip. The branch base at the time of writing is `upstream/main b111b9e3`, merged in rather than rebased.
 
 ## What each member touches
 
@@ -29,7 +29,9 @@ Shared surfaces matter more than totals: a future member that edits one of these
 
 Upstream split `docs/user/layout.md` into one page per layout, so `#713`'s scrolling text lives in `docs/user/layout-scrolling.md` while `layout.md` stays an overview. A doc conflict on layout resolves into the per-layout page, never back into the overview.
 
-Upstream reworked the animation presentation (`bb24549b` and its follow-ups): the resize crossfade is advanced from inside `syncAnimationEffects`, off the animation clock, not from a tween. `#559`'s tick gate must therefore keep re-syncing while a crossfade or a layout motion is live — `m_layoutMotion`, a presentation tween that reported progress, or a bound slot — or the crossfade freezes part-way and its slot is never unbound.
+Upstream reworked the animation presentation (`bb24549b` and its follow-ups): the resize crossfade is advanced from inside `syncAnimationEffects`, off the animation clock, not from a tween. `#559`'s tick gate must therefore keep re-syncing while a crossfade or a layout motion is live — `m_layoutMotion`, a presentation tween that reported progress, or a bound slot — or the crossfade freezes part-way and its slot is never unbound. Upstream's spring-tail trimming (`a01c6b6d`) also runs inside `tickAnimations`, before the gate, and settles a value only on the tick that reported progress, so it needs no extra re-sync.
+
+Upstream moved the layout-scroll step from `input.mouse.scroll_wheel_step` to `layout.scrolling.scroll_step`. That key lands in the same field list as `underfull_strip`, so a conflict there keeps `underfull_strip` and adds `scroll_step` through the lambda that only `Config::Layout` instantiates — the workspace override must not claim it. Upstream's `steppableWidthFraction` steps from the width a client size hint holds a column at; the end-aligned strip still reaches it through the same `setFocusedWidth` path, so the two changes compose.
 
 `#560` is the only member that changes `umbrielfx`. Its addition to `wlr_scene.h` is an in-tree struct extension, so the ABI guard in `umbrielfx/tests/abi.c` must be updated in the same commit as the struct, and no node may be allocated outside `umbrielfx` afterwards.
 
