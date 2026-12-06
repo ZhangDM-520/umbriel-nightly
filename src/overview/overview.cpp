@@ -500,9 +500,7 @@ namespace umbriel {
       if (card.shadowTree != nullptr && card.shadowTree->node.enabled && card.shadowTree->node.parent != card.tree) {
         wlr_scene_node_set_position(&card.shadowTree->node, card.box.x, card.box.y);
       }
-      if (view->hasActiveAnimations()) {
-        syncCardEffects(card);
-      }
+      syncCardEffectsIfAnimating(card);
       layoutCardBadge(card, metrics, contentW, contentH, scaledRadius);
       return;
     }
@@ -1390,6 +1388,14 @@ namespace umbriel {
     } else {
       m_server->deactivateViews();
     }
+  }
+
+  void Overview::syncCardEffectsIfAnimating(Card& card) {
+    const bool animating = card.view != nullptr && card.view->hasActiveAnimations();
+    if (animating || card.effectsSettling) {
+      syncCardEffects(card);
+    }
+    card.effectsSettling = animating;
   }
 
   void Overview::syncCardEffects(Card& card) {
@@ -2500,9 +2506,7 @@ namespace umbriel {
     if (m_active && !laidOut) {
       for (const auto& state : m_outputs) {
         for (const auto& card : state->cards) {
-          if (card->view != nullptr && card->view->hasActiveAnimations()) {
-            syncCardEffects(*card);
-          }
+          syncCardEffectsIfAnimating(*card);
         }
       }
     }

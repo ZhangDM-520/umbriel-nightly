@@ -551,6 +551,9 @@ namespace umbriel {
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();
+    // A card's effect slots mirror its view's animation timelines: a sync while they run writes their progress, and
+    // one sync after they stop writes the final values and detaches them. An unchanged slot needs no re-bind.
+    void syncCardEffectsIfAnimating(Card& card);
     // The window a focus or close action would act on right now: the focused view of the active workspace on the
     // output holding the cursor. Null when that workspace is empty, which is also when those actions do nothing.
     View* liveTargetView() const;
