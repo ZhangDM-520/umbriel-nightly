@@ -230,14 +230,14 @@ namespace umbriel {
   clipped_region SsdFrame::frameClip(int x, int y, int outset) const {
     outset = std::clamp(outset, 0, m_geometry.borderInset);
     const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset - outset));
-    if (radius <= 0) {
+    // Overlay bars still need the clip at radius == 0 so buttons stay inside short windows (contentHeight < h).
+    if (radius <= 0 && !m_geometry.titleBarIsOverlay) {
       return {};
     }
     return {
         .area =
-            {zoomed(-outset) - x, zoomed(-m_geometry.titleBarHeight - outset) - y,
-             zoomed(m_geometry.contentWidth + 2 * outset),
-             zoomed(m_geometry.contentHeight + m_geometry.titleBarHeight + 2 * outset)},
+            {zoomed(-outset) - x, zoomed(-reservedHeight() - outset) - y, zoomed(m_geometry.contentWidth + 2 * outset),
+             zoomed(m_geometry.contentHeight + reservedHeight() + 2 * outset)},
         .corners = corner_radii_all(radius),
         .inside = true,
     };
@@ -313,7 +313,7 @@ namespace umbriel {
     const bool backgrounds = style.buttonBackground;
     float color[4];
     const auto& background = m_focused ? colors.background : colors.backgroundUnfocused;
-    premultiplied(color, background, m_alpha);
+    premultiplied(color, background, m_geometry.titleBarIsOverlay ? 0.0F : m_alpha);
     wlr_scene_rect_set_color(m_background, color);
     const auto button = [&](wlr_scene_rect* rect, const std::array<float, 4>& base,
                             const std::array<float, 4>& idleGlyph, const std::array<float, 4>& hoverGlyph,
@@ -381,12 +381,14 @@ namespace umbriel {
       );
       rect->accepts_input = !m_preview;
     };
+    const int outside = reservedHeight();
+    const int top = g.titleBarIsOverlay ? 0 : -h;
     const int band = g.borderInset + kSsdResizeBand;
     const std::array<wlr_box, 4> grips{{
-        {-band, -h - band, g.contentWidth + 2 * band, band},
+        {-band, -outside - band, g.contentWidth + 2 * band, band},
         {-band, g.contentHeight, g.contentWidth + 2 * band, band},
-        {-band, -h, band, g.contentHeight + h},
-        {g.contentWidth, -h, band, g.contentHeight + h},
+        {-band, -outside, band, g.contentHeight + outside},
+        {g.contentWidth, -outside, band, g.contentHeight + outside},
     }};
     for (size_t i = 0; i < m_grips.size(); ++i) {
       place(m_grips[i], grips[i]);
@@ -396,7 +398,8 @@ namespace umbriel {
       updateBlur();
       return;
     }
-    place(m_background, {0, -h, g.contentWidth, h});
+    place(m_background, {0, top, g.contentWidth, g.titleBarIsOverlay ? std::min(h, g.contentHeight) : h});
+    m_background->accepts_input = !m_preview && !g.titleBarIsOverlay;
     wlr_scene_rect_set_clipped_region(
         m_background, frameClip(m_background->node.x, m_background->node.y, std::min(m_opaqueBorderInset, 1))
     );
@@ -410,7 +413,7 @@ namespace umbriel {
         return;
       }
       wlr_box box = *slot;
-      box.y -= h;
+      box.y += top;
       place(button, box);
       const int buttonRadius = style.buttonCornerRadius >= 0 ? style.buttonCornerRadius : g.cornerRadius;
       wlr_scene_rect_set_corner_radius(button, std::min(zoomed(box.width) / 2, zoomed(buttonRadius)));
@@ -428,7 +431,7 @@ namespace umbriel {
         .maxWidth = parts.title.width,
         .scale = std::max(1.0, std::ceil(static_cast<double>(g.scale))),
     };
-    const TabLabel* label = m_labels->label(request);
+    const TabLabel* label = g.titleBarIsOverlay ? nullptr : m_labels->label(request);
     if (label != nullptr) {
       // The line's measured height determines how far the arc reaches into its horizontal space.
       parts = titleBarLayout(
@@ -457,7 +460,7 @@ namespace umbriel {
       setLabelBuffer(label->buffer);
       wlr_scene_buffer_set_dest_size(m_label, std::max(1, zoomed(label->width)), std::max(1, zoomed(label->height)));
       const int x = titleBarLabelX(parts, g.contentWidth, label->width, style.titleAlign);
-      wlr_scene_node_set_position(&m_label->node, zoomed(x), zoomed(-h + (h - label->height) / 2));
+      wlr_scene_node_set_position(&m_label->node, zoomed(x), zoomed(top + (h - label->height) / 2));
       clipBuffer(m_label);
     }
     updateColors();
@@ -480,7 +483,7 @@ namespace umbriel {
     return ssdFramePointAt(
         m_geometry.contentWidth, m_geometry.contentHeight, m_geometry.titleBarHeight, m_geometry.borderInset,
         m_resizable, style.buttonPosition, visibleButtons(), style.buttonGeometry(), x, y,
-        nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset)
+        nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset), m_geometry.titleBarIsOverlay
     );
   }
 
