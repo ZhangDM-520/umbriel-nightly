@@ -22,8 +22,16 @@ namespace umbriel {
   enum class SsdFramePart : uint8_t { None, TitleBar, Close, Maximize, Minimize, Resize };
 
   constexpr int kTitleBarTitlePadding = 8;
+  constexpr int kTitleBarDragPillWidth = 40;
+  constexpr int kTitleBarDragPillHeight = 4;
+  constexpr int kTitleBarDragPillHitPadX = 8;
   constexpr int kSsdResizeBand = 6;
   constexpr int kSsdResizeCorner = 20;
+
+  struct TitleBarDragPill {
+    wlr_box visual{};
+    wlr_box hit{};
+  };
 
   struct TitleBarLayout {
     // Indexed by TitleBarButton; empty for a button the bar does not show.
@@ -58,6 +66,8 @@ namespace umbriel {
   // Left edge of a title `labelWidth` wide in a bar `width` wide. `Center` takes the middle of the whole bar and slides
   // toward the open side when that would put the title under the buttons.
   int titleBarLabelX(const TitleBarLayout& layout, int width, int labelWidth, TitleAlign align);
+  // Center-top drag pill for an overlay bar; empty if it would collide with the buttons or does not fit.
+  std::optional<TitleBarDragPill> titleBarOverlayDragPill(const TitleBarLayout& layout, int width, int height);
   // Coordinates relative to client content; external bars lie above y = 0, overlay bars start at y = 0.
   SsdFramePoint ssdFramePointAt(
       int cw, int ch, int h, int b, bool resizable, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
