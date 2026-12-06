@@ -23,7 +23,7 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 
 ## Overlay title bars
 
-A `title_bar_is_overlay = true` window rule places the title bar inside the upper part of the application's content without reserving space above it. The background is transparent, title text and title-bar blur are disabled, and buttons retain their configured appearance and actions. Fullscreen and tiled tab groups suppress overlay bars under the same rules as external bars.
+A `title_bar_is_overlay = true` window rule places the title bar inside the upper part of the application's content without reserving space above it. The background is transparent, title text and title-bar blur are disabled, and buttons retain their configured appearance and actions. Button symbols use `title_contrast` correction with samples from the covered application content, including when the global contrast or sampling settings are disabled. Fullscreen and tiled tab groups suppress overlay bars under the same rules as external bars.
 
 ```toml
 [[window_rule]]

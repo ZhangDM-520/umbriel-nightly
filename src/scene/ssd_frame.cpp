@@ -324,7 +324,7 @@ namespace umbriel {
       const auto& colors = m_colors;
       const bool backgrounds = m_style.buttonBackground;
       const auto symbolOnBar = [&](TitleBarButton which) {
-        if (!backgrounds) {
+        if (m_geometry.titleBarIsOverlay || !backgrounds) {
           return true;
         }
         switch (which) {
@@ -562,7 +562,8 @@ namespace umbriel {
   }
 
   TitleBarColorSource SsdFrame::colorSource() const {
-    return m_colorSourceOverride.value_or(m_style.colorSource);
+    return m_geometry.titleBarIsOverlay ? TitleBarColorSource::Window
+                                        : m_colorSourceOverride.value_or(m_style.colorSource);
   }
 
   std::optional<std::array<float, 4>> SsdFrame::barFillColor() const {
@@ -587,6 +588,9 @@ namespace umbriel {
   }
 
   std::array<float, 4> SsdFrame::fillAsShown(const std::array<float, 4>& fill) const {
+    if (m_geometry.titleBarIsOverlay) {
+      return fill;
+    }
     const auto& colors = m_colors;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     const bool dimmed = colorSource() != TitleBarColorSource::Fixed && !m_focused;
@@ -603,6 +607,9 @@ namespace umbriel {
     if (sample.color.has_value()) {
       return fillAsShown(*sample.color);
     }
+    if (m_geometry.titleBarIsOverlay) {
+      return std::nullopt;
+    }
     if (sample.state == StripSample::State::Empty) {
       const auto& colors = m_colors;
       return m_focused ? colors.background : colors.backgroundUnfocused;
@@ -615,7 +622,9 @@ namespace umbriel {
     const auto& colors = m_colors;
     const std::array<float, 4>& configured = m_focused ? colors.text : colors.textUnfocused;
     const auto background = displayedBarColor();
-    return style.titleContrast && background.has_value() ? contrastAdjusted(configured, *background) : configured;
+    return (style.titleContrast || m_geometry.titleBarIsOverlay) && background.has_value()
+        ? contrastAdjusted(configured, *background)
+        : configured;
   }
 
   wlr_buffer* SsdFrame::averageBufferFor(const std::array<float, 4>& color) {
@@ -644,9 +653,10 @@ namespace umbriel {
     const auto samples = m_samples;
     updateAdaptive(fromCommit);
     // Only the contrast rule turns a resolved color into a repaint; the mirror follows the commit on its own. A symbol
-    // on its own button color never sees a sample, but a bare one does, so a sample under any button can move it.
+    // on its own button color never sees a sample, but a bare one does, so a sample under any button can move it. An
+    // overlay bar corrects against the content it covers whatever the settings, so its samples repaint it the same way.
     const auto& style = m_style;
-    if (!style.titleContrast) {
+    if (!style.titleContrast && !m_geometry.titleBarIsOverlay) {
       return false;
     }
     if (resolvedTitleColor() == title && barFillColor() == fill && samplesEqual(m_samples, samples)) {
@@ -703,7 +713,8 @@ namespace umbriel {
     // strip, and the crop happens upright so a quarter turn does not take its offset off the wrong buffer axis.
     const wlr_fbox strip = titleBarStripSourceBox(
         base, buffer->width, buffer->height, m_contentGeometry, m_content->current.width, m_content->current.height,
-        static_cast<uint32_t>(m_content->current.transform), style.colorSourceHeight
+        static_cast<uint32_t>(m_content->current.transform),
+        m_geometry.titleBarIsOverlay ? m_geometry.titleBarHeight : style.colorSourceHeight
     );
     // Damage is in buffer coordinates, like the strip, and belongs to the commit that produced it, so a later chrome
     // repaint does not replay it.
@@ -718,7 +729,8 @@ namespace umbriel {
     // A mode switch is not a commit, so it must force the work: otherwise an idle window keeps the stale color.
     const bool modeChanged = m_adaptiveMode != source;
     // Only "window" mirrors without reading, so only there does a sample add anything; the key has no effect elsewhere.
-    const bool sampling = source == TitleBarColorSource::Window && style.titleContrast && style.titleContrastSample;
+    const bool sampling = source == TitleBarColorSource::Window
+        && (m_geometry.titleBarIsOverlay || (style.titleContrast && style.titleContrastSample));
     const bool samplingChanged = m_contrastSampling != sampling;
     m_contrastSampling = sampling;
     if (!sampling) {
@@ -744,10 +756,13 @@ namespace umbriel {
         }
         return titleBarStripSourceBox(
             base, buffer->width, buffer->height, m_contentGeometry, m_content->current.width, m_content->current.height,
-            static_cast<uint32_t>(m_content->current.transform), style.colorSourceHeight, fraction, start
+            static_cast<uint32_t>(m_content->current.transform),
+            m_geometry.titleBarIsOverlay ? m_geometry.titleBarHeight : style.colorSourceHeight, fraction, start
         );
       };
-      sampleBoxes[0] = spanBox(m_sampleSpans[0]);
+      if (!m_geometry.titleBarIsOverlay || !m_sampleSpans[0].empty()) {
+        sampleBoxes[0] = spanBox(m_sampleSpans[0]);
+      }
       if (sampling) {
         for (size_t index = 0; index < kTitleBarButtonCount; ++index) {
           if (!m_sampleSpans[1 + index].empty()) {
@@ -821,6 +836,12 @@ namespace umbriel {
         break;
       }
       }
+    }
+    if (m_geometry.titleBarIsOverlay) {
+      hideAdaptive();
+      m_adaptiveMode = source;
+      m_adaptiveStrip = strip;
+      return;
     }
     // The smear mirrors the strip, so it re-mirrors on every attach: the bar must not keep drawing a buffer the client
     // may have freed. The average carries no detail, so only a change inside the sampled region makes it read again.
@@ -1032,13 +1053,14 @@ namespace umbriel {
       // separately, so a symbol is judged against the edge under its own button rather than the one under the title.
       std::optional<std::array<float, 4>> symbolBackground;
       if (backgrounds && fill[3] > 0.0F) {
-        const auto bar = displayedBarColor();
-        symbolBackground = fill[3] < 1.0F && bar.has_value() ? std::optional(asShownBarColor(fill, 1.0F, *bar))
-                                                             : std::optional(fill);
+        const auto bar = m_geometry.titleBarIsOverlay ? glyphBackground(which) : displayedBarColor();
+        symbolBackground =
+            fill[3] < 1.0F && bar.has_value() ? std::optional(asShownBarColor(fill, 1.0F, *bar)) : std::optional(fill);
       } else {
         symbolBackground = glyphBackground(which);
       }
-      const std::array<float, 4> glyphColor = style.titleContrast && symbolBackground.has_value()
+      const std::array<float, 4> glyphColor =
+          (style.titleContrast || m_geometry.titleBarIsOverlay) && symbolBackground.has_value()
           ? contrastAdjusted(configured, *symbolBackground)
           : configured;
       const bool glyphVisible = style.buttonGlyph == TitleBarButtonGlyph::Always
@@ -1059,7 +1081,7 @@ namespace umbriel {
     );
     if (m_dragPill->node.enabled) {
       const float pillAlpha = m_alpha * (m_hovered == SsdFramePart::TitleBar ? 0.85F : 0.40F);
-      premultiplied(color, m_focused ? colors.text : colors.textUnfocused, pillAlpha);
+      premultiplied(color, resolvedTitleColor(), pillAlpha);
       wlr_scene_rect_set_color(m_dragPill, color);
     }
     if (m_label != nullptr) {
@@ -1186,7 +1208,7 @@ namespace umbriel {
     const int labelX = titleBarLabelX(parts, g.contentWidth, labelWidth, style.titleAlign);
     // Only records the spans: `refreshFill` below reads them, sees what moved, and repaints this redraw when the
     // title's or a symbol's contrast decision changes.
-    cacheSampleSpans(parts, labelX, labelWidth);
+    cacheSampleSpans(parts, pill ? pill->visual.x : labelX, pill ? pill->visual.width : labelWidth);
     if (m_labelBuffer == nullptr) {
       if (m_label != nullptr) {
         wlr_scene_node_destroy(&m_label->node);
@@ -1295,6 +1317,7 @@ namespace umbriel {
     copyRect(m_close);
     copyRect(m_maximize);
     copyRect(m_minimize);
+    copyRect(m_dragPill);
     copyBuffer(tree, m_label, m_labelBuffer);
     for (size_t index = 0; index < m_icons.size(); ++index) {
       copyBuffer(tree, m_icons[index], m_iconBuffers[index]);
