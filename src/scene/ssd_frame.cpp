@@ -321,8 +321,8 @@ namespace umbriel {
       // A bare symbol is judged against the edge under its own button, which a mirrored bar can colour differently
       // from the title's span. A button that paints its own colour never reads that edge, so it adds no span. The
       // button boxes are in the bar's coordinates, like the label.
-      const auto& colors = config().colors.titleBar;
-      const bool backgrounds = config().appearance.titleBar.buttonBackground;
+      const auto& colors = m_colors;
+      const bool backgrounds = m_style.buttonBackground;
       const auto symbolOnBar = [&](TitleBarButton which) {
         if (!backgrounds) {
           return true;
@@ -587,7 +587,7 @@ namespace umbriel {
   }
 
   std::array<float, 4> SsdFrame::fillAsShown(const std::array<float, 4>& fill) const {
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     const bool dimmed = colorSource() != TitleBarColorSource::Fixed && !m_focused;
     return asShownBarColor(fill, dimmed ? kAdaptiveUnfocusedOpacity : 1.0F, palette);
@@ -604,7 +604,7 @@ namespace umbriel {
       return fillAsShown(*sample.color);
     }
     if (sample.state == StripSample::State::Empty) {
-      const auto& colors = config().colors.titleBar;
+      const auto& colors = m_colors;
       return m_focused ? colors.background : colors.backgroundUnfocused;
     }
     return displayedBarColor();
