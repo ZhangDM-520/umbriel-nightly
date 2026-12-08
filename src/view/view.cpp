@@ -1179,7 +1179,7 @@ namespace umbriel {
         }
       }
     }
-    const bool fractionalSize = !presentsCommittedSize();
+    const bool fractionalSize = !sizeGrabTracksPointer();
     const double sx = fractionalSize && m_presentedBox.width > 0 && m_presentation.width() == m_presentedBox.width
         ? std::max(1.0, m_presentation.fractionalWidth()) / m_presentedBox.width
         : 1.0;

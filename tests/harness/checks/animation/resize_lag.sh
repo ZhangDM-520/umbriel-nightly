@@ -196,7 +196,7 @@ fi
 stop_client "$max_pid"
 
 # 5. Non-redrawing dwindle drag fills its new slot with zero gap while an unrelated floating peer still settles.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" settle > /dev/null
 readonly LEFT_LOG="$UMBRIEL_RUNTIME_DIR/tiled-left.log"
 readonly RIGHT_LOG="$UMBRIEL_RUNTIME_DIR/tiled-right.log"

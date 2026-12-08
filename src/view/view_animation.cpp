@@ -1158,10 +1158,10 @@ namespace umbriel {
     }
     const double originX = outputBox.x - parentX;
     const double originY = outputBox.y - parentY;
-    const double shownWidth = !presentsCommittedSize() && m_presentation.width() == m_presentedBox.width
+    const double shownWidth = !sizeGrabTracksPointer() && m_presentation.width() == m_presentedBox.width
         ? std::max(1.0, m_presentation.fractionalWidth())
         : m_presentedBox.width;
-    const double shownHeight = !presentsCommittedSize() && m_presentation.height() == m_presentedBox.height
+    const double shownHeight = !sizeGrabTracksPointer() && m_presentation.height() == m_presentedBox.height
         ? std::max(1.0, m_presentation.fractionalHeight())
         : m_presentedBox.height;
     m_positionAlignmentX.update(m_posX, shownWidth, pixelsPerUnit, originX, sizeAnimating());
