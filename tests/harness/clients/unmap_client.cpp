@@ -42,10 +42,11 @@
 // and prints "resize-pending <width>x<height>" until an `r` on stdin acknowledges it, redraws at that size, and prints
 // "resized <width>x<height>", the way a slow client lags its tile.
 // RESIZE_STEP=<px> follows a configure at its size rounded down to a multiple of px, the way a cell-sized terminal
-// does. GEOMETRY_AHEAD, with RESIZE_ON_STDIN, acknowledges that configure at once and commits the new window geometry
-// over its old buffer, the way a client whose frames are presented from another thread can; `r` then redraws at that
-// size. LOG_SUSPENDED binds xdg-shell at version 6 and prints "suspended" and "resumed" whenever the toplevel's
-// suspended state changes.
+// does, committing ack_configure without attaching a new buffer when the snapped size is unchanged.
+// LOG_RESIZES prints "resized <w>x<h>" or "ack-same <w>x<h>" after mapped configure commits. GEOMETRY_AHEAD, with
+// RESIZE_ON_STDIN, acknowledges that configure at once and commits the new window geometry over its old buffer, the way
+// a client whose frames are presented from another thread can; `r` then redraws at that size. LOG_SUSPENDED binds
+// xdg-shell at version 6 and prints "suspended" and "resumed" whenever the toplevel's suspended state changes.
 // QUEUE_CONFIGURES_ON_STDIN makes `h` hold every later configure in order, `r` commit the oldest held configure,
 // and `b` commit the current buffer without acknowledging a configure.
 
@@ -153,6 +154,7 @@ namespace {
     bool suspended = false;
     xdg_toplevel* parentOnFirstConfigure = nullptr;
     bool followConfigures = false;
+    bool logResizes = false;
     bool resizeOnStdin = false;
     bool geometryAhead = false;
     int resizeStep = 1;
@@ -516,23 +518,48 @@ namespace {
     if (!std::exchange(state.pendingResizeAcked, false)) {
       xdg_surface_ack_configure(xdgSurface, serial);
     }
-    if (followSize) {
+    const int targetWidth = followSize
+        ? std::max(state.resizeStep, state.configuredWidth / state.resizeStep * state.resizeStep)
+        : state.width;
+    const int targetHeight = followSize
+        ? std::max(state.resizeStep, state.configuredHeight / state.resizeStep * state.resizeStep)
+        : state.height;
+    const bool bufferSizeChanged = followSize && (targetWidth != state.width || targetHeight != state.height);
+    Buffer nextBuffer;
+    if (bufferSizeChanged) {
       if (state.mapped && state.resizeFillColor) {
         state.fillColor = *state.resizeFillColor;
       }
-      state.width = std::max(state.resizeStep, state.configuredWidth / state.resizeStep * state.resizeStep);
-      state.height = std::max(state.resizeStep, state.configuredHeight / state.resizeStep * state.resizeStep);
-      state.buffer = createBuffer(state, state.width, state.height);
+      state.width = targetWidth;
+      state.height = targetHeight;
+      nextBuffer = createBuffer(state, state.width, state.height);
+      if (nextBuffer.resource == nullptr) {
+        std::println(stderr, "unmap-client: failed to allocate resized shared-memory buffer");
+        std::exit(EXIT_FAILURE);
+      }
     }
     if (state.mapped) {
-      if (followSize) {
-        wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
+      if (bufferSizeChanged) {
+        wl_surface_attach(state.surface, nextBuffer.resource, 0, 0);
         wl_surface_damage_buffer(state.surface, 0, 0, state.width, state.height);
       }
       // Apply later toplevel state transitions, such as leaving fullscreen. Acknowledging the configure without a
       // surface commit leaves the requested state pending forever.
       wl_surface_commit(state.surface);
+      if (bufferSizeChanged) {
+        destroyBuffer(state.buffer);
+        state.buffer = nextBuffer;
+      }
+      if (state.logResizes && followSize) {
+        wl_display_flush(state.display);
+        std::println("{} {}x{}", bufferSizeChanged ? "resized" : "ack-same", state.width, state.height);
+        std::fflush(stdout);
+      }
       return;
+    }
+    if (bufferSizeChanged) {
+      destroyBuffer(state.buffer);
+      state.buffer = nextBuffer;
     }
     if (state.closed) {
       return;
@@ -660,6 +687,8 @@ namespace {
     }
     state.mapped = false;
     state.closed = true;
+    state.pendingResizeSerial.reset();
+    state.pendingResizeAcked = false;
     // Attaching a null buffer unmaps the surface; the toplevel stays alive.
     wl_surface_attach(state.surface, nullptr, 0, 0);
     wl_surface_commit(state.surface);
@@ -967,6 +996,7 @@ int main(int argc, char** argv) {
   state.logSuspended = std::getenv("LOG_SUSPENDED") != nullptr;
   state.logWmCapabilities = std::getenv("LOG_WM_CAPABILITIES") != nullptr;
   state.followConfigures = std::getenv("FOLLOW_CONFIGURES") != nullptr;
+  state.logResizes = std::getenv("LOG_RESIZES") != nullptr;
   state.resizeOnStdin = std::getenv("RESIZE_ON_STDIN") != nullptr;
   state.geometryAhead = std::getenv("GEOMETRY_AHEAD") != nullptr;
   if (const char* step = std::getenv("RESIZE_STEP")) {
@@ -1341,11 +1371,12 @@ int main(int argc, char** argv) {
       if (ready < 0 || (sources[0].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
         break;
       }
-      if ((sources[1].revents & POLLIN) != 0) {
+      if (sources[1].fd >= 0 && (sources[1].revents & POLLIN) != 0) {
         // A stdin handler's roundtrip can drain this POLLIN's events; dispatching stale readiness blocks forever.
         sources[0].revents = 0;
         char command = 0;
-        if (read(STDIN_FILENO, &command, 1) > 0) {
+        const ssize_t bytesRead = read(STDIN_FILENO, &command, 1);
+        if (bytesRead > 0) {
           if (queueConfiguresOnStdin && command == 'h') {
             state.queueConfigures = true;
             std::println("configure-queue-enabled");
@@ -1385,9 +1416,11 @@ int main(int argc, char** argv) {
             state.resizeOnStdin = false;
             xdgSurfaceConfigure(&state, state.xdgSurface, serial);
             state.resizeOnStdin = true;
-            wl_display_flush(state.display);
-            std::println("resized {}x{}", state.width, state.height);
-            std::fflush(stdout);
+            if (!state.logResizes) {
+              wl_display_flush(state.display);
+              std::println("resized {}x{}", state.width, state.height);
+              std::fflush(stdout);
+            }
           } else if (command == 'a') {
             if (!activateFromFile(state, state.activationTokenFile)) {
               return EXIT_FAILURE;
@@ -1512,7 +1545,11 @@ int main(int argc, char** argv) {
           } else if (!state.mapped && remapOnStdin) {
             queueRemap(state);
           }
+        } else if (bytesRead == 0 || (bytesRead < 0 && errno != EINTR && errno != EAGAIN)) {
+          sources[1].fd = -1;
         }
+      } else if (sources[1].fd >= 0 && (sources[1].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+        sources[1].fd = -1;
       }
       if ((sources[0].revents & POLLIN) != 0 && wl_display_dispatch(state.display) < 0) {
         break;

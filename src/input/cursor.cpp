@@ -856,6 +856,9 @@ namespace umbriel {
     Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
     const bool restoreResizePresentation = std::holds_alternative<FloatingResizeGrab>(m_grab);
     if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
+      // A release can land before the frame that would have applied the last motion, so apply it here: the box the
+      // user dragged to is the box the window must settle from.
+      flushResizeTarget();
       view->finishFloatingResize();
     }
     m_toplevelDrag = false;
@@ -925,6 +928,11 @@ namespace umbriel {
     const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
     if (grab != nullptr
         && (grab->workspace == nullptr
+            || grab->view == nullptr
+            || !grab->view->tiled()
+            || grab->view->workspace() != grab->workspace
+            || grab->view->scheduledFullscreen()
+            || grab->view->currentFullscreen()
             || grab->session == nullptr
             || grab->session->ownerLayout() != &grab->workspace->layout())) {
       resetMode();
@@ -1866,6 +1874,10 @@ namespace umbriel {
         || grab->workspace->group() == nullptr
         || grab->workspace->group()->output() == nullptr
         || grab->view == nullptr
+        || !grab->view->tiled()
+        || grab->view->workspace() != grab->workspace
+        || grab->view->scheduledFullscreen()
+        || grab->view->currentFullscreen()
         || grab->session == nullptr) {
       resetMode();
       return;

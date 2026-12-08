@@ -25,6 +25,7 @@ Start with the user guide when a detail affects configuration or normal use. Use
 - [Client buffer constraints](client-buffer-constraints.md)
 - [Scene helper ownership](scene-helper-ownership.md)
 - [DRM GPU exclusion](drm-device-policy.md)
+- [Resize lag](resize-lag.md)
 
 ## Pull request template checks
 
