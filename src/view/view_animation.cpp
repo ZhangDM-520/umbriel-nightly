@@ -142,17 +142,22 @@ namespace umbriel {
   }
 
   void View::cancelFadeAnimation() {
+    const bool wasAnimating = m_fade.animating();
     endMinimizeFade();
     m_fade.snap(1.0);
     m_scratchpadRestoreFade = false;
     setFadeAlpha(1.0F);
     releaseOpeningPresentation();
+    // A snapped fade stops reporting progress; re-sync so the tick's gate
+    // cannot leave the in-flight fade binding frozen at its last partial progress.
+    if (wasAnimating) {
+      syncAnimationEffects();
+    }
   }
 
   bool View::openingAnimationActive() const {
     return m_mapped
-        && !m_inScratchpad
-        && !m_minimizeFade
+        && fadeEvent() == AnimationEvent::WindowsIn
         && m_fade.animating()
         && m_fade.target() > m_fade.from()
         && !sizeGrabActive();
@@ -1096,12 +1101,12 @@ namespace umbriel {
       m_dragSlotBound = false;
     }
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim);
-    const AnimationEvent fadeEvent = m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn;
-    if (m_minimizeFade) {
-      // Minimize has no effect slot; drop whatever an earlier open bound.
-      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fadeEvent), nullptr, nullptr);
+    const AnimationEvent fade = fadeEvent();
+    if (fade == AnimationEvent::Scratchpad || !m_minimizeFade) {
+      bindAnimationEffect(&target->node, fade, m_fade);
     } else {
-      bindAnimationEffect(&target->node, fadeEvent, m_fade);
+      // Drop a shader an earlier open bound to this node; minimize has no effect slot of its own.
+      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), nullptr, nullptr);
     }
     wlr_scene_node_set_animation(
         &target->node,
@@ -1294,7 +1299,7 @@ namespace umbriel {
     if (m_fade.tick(nowMsec)) {
       m_customFade = m_customFade && m_fade.animating() && effectRegistry().animationEffect(fadeEvent()) != nullptr;
       const float rawAlpha = std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
-      const bool builtInSlide = !m_inScratchpad
+      const bool builtInSlide = fadeEvent() == AnimationEvent::WindowsIn
           && !m_minimizeFade
           && !m_customFade
           && config().animation.windowsIn.style == "slide"
