@@ -34,6 +34,9 @@ border_width = 0
 outer_border_width = 0
 corner_radius = 0
 
+[output.HEADLESS-1]
+workspaces = 2
+
 [[scratchpad]]
 name = "pad"
 
@@ -76,8 +79,8 @@ refused() {
     echo "$1 was accepted while its window was being dragged: $output"
     exit 1
   fi
-  if [[ -z $output ]]; then
-    echo "$1 failed without a refusal message"
+  if [[ $output != "$CLOSE_REASON" ]]; then
+    echo "$1 returned an unexpected refusal: $output"
     exit 1
   fi
 }
@@ -149,7 +152,7 @@ before=$(box "$MEMBER")
 # the carried member all refuse it.
 for action in "window-restore-from-scratchpad pad" "window-toggle-scratchpad pad" "window-move-to-scratchpad pad" \
   "window-restore-from-scratchpad other" "window-toggle-scratchpad other" "window-move-to-scratchpad other" \
-  "window-move-to-workspace 2" "window-toggle-pinned" "window-toggle-maximize" "window-cycle-primary-extent" \
+  "window-move-to-workspace --index 2" "window-toggle-pinned" "window-toggle-maximize" "window-cycle-primary-extent" \
   "window-set-region left" "window-clear-region" "layout-toggle-split"; do
   refused "$action"
   require "$MEMBER" scratchpad pad

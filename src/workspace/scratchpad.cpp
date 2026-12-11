@@ -958,6 +958,7 @@ namespace umbriel {
       return;
     }
 
+    const Cursor* cursor = m_server->cursor();
     bool geometryChanged = false;
     bool movedEntry = false;
     for (auto& [name, scratchpad] : m_scratchpads) {
@@ -981,7 +982,8 @@ namespace umbriel {
       for (Entry& entry : m_entries) {
         if (entry.scratchpad != name
             || entry.view == nullptr
-            || isCarried(entry.view)) {
+            || isCarried(entry.view)
+            || (cursor != nullptr && cursor->isResizingView(entry.view))) {
           continue;
         }
         View* view = entry.view;
@@ -1850,7 +1852,10 @@ namespace umbriel {
         }
       }
       if (Cursor* cursor = m_server->cursor(); cursor != nullptr
-          && std::ranges::any_of(views, [&](const View* view) { return isCarried(view); })) {
+          && ((scratchpad != nullptr && cursor->isResizingWorkspace(scratchpad->workspace.get()))
+              || std::ranges::any_of(views, [&](const View* view) {
+                   return isCarried(view) || cursor->isResizingView(view);
+                 }))) {
         cursor->resetMode();
       }
       for (View* view : views) {
