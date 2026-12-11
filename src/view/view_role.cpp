@@ -201,7 +201,8 @@ namespace umbriel {
     if (surface == nullptr) {
       return {};
     }
-    const XwaylandFrameExtents extents = m_server->xwayland()->frameExtents(m_xsurface);
+    const XwaylandFrameExtents extents =
+        currentFullscreen() ? XwaylandFrameExtents{} : m_server->xwayland()->frameExtents(m_xsurface);
     const XwaylandBox content = contentBoxFromSurface(surface->current.width, surface->current.height, extents);
     return {
         .x = xToLayoutLength(content.x),
@@ -240,13 +241,8 @@ namespace umbriel {
     if (m_toplevel != nullptr) {
       return {.width = m_toplevel->current.width, .height = m_toplevel->current.height};
     }
-    const wlr_surface* surface = m_xsurface->surface;
-    if (surface == nullptr) {
-      return {};
-    }
-    const XwaylandFrameExtents extents = m_server->xwayland()->frameExtents(m_xsurface);
-    const XwaylandBox content = contentBoxFromSurface(surface->current.width, surface->current.height, extents);
-    return {.width = xToLayoutLength(content.width), .height = xToLayoutLength(content.height)};
+    const wlr_box geometry = geometryBox();
+    return {.width = geometry.width, .height = geometry.height};
   }
 
   void View::forEachSurface(SurfaceIterator iterator, void* data) const {
