@@ -26,6 +26,9 @@ readonly STEP_PX=10
 write_config() {
   capture_config
   cat >> "$UMBRIEL_CONFIG" <<'EOF'
+[output.HEADLESS-1]
+workspaces = 2
+
 
 [colors]
 backdrop = "#000000FF"
