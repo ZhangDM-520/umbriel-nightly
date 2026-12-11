@@ -700,6 +700,29 @@ UMBRIEL_TEST(interiorTrailingBoundaryResizesThePairOnAFittingEndAlignedStrip) {
   CHECK_EQ(secondAfter.x + secondAfter.width, trailing);
 }
 
+UMBRIEL_TEST(endAlignedSoloResizeKeepsTheNextLaneWidth) {
+  Fixture fixture;
+  fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.setWidthFraction(0, 0.25));
+  CHECK(fixture.layout.setWidthFraction(1, 0.25));
+  CHECK(fixture.layout.toggleFullWidth(0));
+  fixture.layout.setConstraints([](const View* view) {
+    return LayoutConstraints{.maxWidth = view == stub(0) ? 350 : 0};
+  });
+  fixture.layout.arrange(kUsable);
+  const int nextWidth = fixture.layout.targetBox(stub(1)).width;
+
+  auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
+  CHECK(resize != nullptr);
+  CHECK(resize->unmaximizeOnBegin());
+  resize->applyDelta(-80.0, 0.0, kUsable);
+  fixture.layout.arrange(kUsable);
+
+  CHECK_NEAR(fixture.layout.targetBox(stub(0)).width, 270, 1);
+  CHECK_NEAR(fixture.layout.targetBox(stub(1)).width, nextWidth, 1);
+}
+
 UMBRIEL_TEST(interiorTrailingBoundaryNeverPushesTheNextLaneBelowItsMinimum) {
   Fixture fixture;
   fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;

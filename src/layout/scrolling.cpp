@@ -1872,7 +1872,7 @@ namespace umbriel {
         };
 
         if ((m_edges & primaryEndEdge) != 0) {
-          if (endAlignedRest && m_column + 1 < static_cast<int>(layout.columns().size())) {
+          if (endAlignedRest && !m_soloPrimary && m_column + 1 < static_cast<int>(layout.columns().size())) {
             // Interior boundary of an end-aligned fitting strip: the pair keeps its span, so the anchored trailing
             // edge stays put and the boundary follows the pointer. Centered strips keep their pre-existing
             // symmetric growth instead.
