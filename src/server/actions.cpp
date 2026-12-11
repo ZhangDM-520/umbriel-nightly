@@ -375,6 +375,9 @@ namespace umbriel {
   } // namespace
 
   void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow) {
+    if (carried(server, &view)) {
+      return;
+    }
     Workspace* source = view.workspace();
     const bool workspaceChanged = source != &target;
     ScratchpadManager* scratchpad = server.scratchpadManager();
