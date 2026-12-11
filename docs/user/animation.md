@@ -87,7 +87,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
 | `[animation.workspaces]`       | `style`                                                             | Workspace switching                                        |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
-| `[animation.scratchpad]`       | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
+| `[animation.scratchpad]`       | `dim`, `blur`, `blur_strength`                                      | Scratchpad show and hide, and its backdrop                 |
 | `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
 | `[animation.border]`           | none                                                                | Focus-border color                                         |
 | `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                   |
