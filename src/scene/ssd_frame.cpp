@@ -189,7 +189,8 @@ namespace umbriel {
         ? nullptr
         : effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
-    const bool enabled = m_tree->node.enabled
+    const bool enabled = !m_geometry.titleBarIsOverlay
+        && m_tree->node.enabled
         && m_blurOptions.frameTop == 0
         && (backdrop != nullptr || (cfg.enabled && m_blurOptions.enabled.value_or(false)))
         && backgroundAlpha * m_alpha < 1.0F
