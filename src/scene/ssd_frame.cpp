@@ -1042,7 +1042,7 @@ namespace umbriel {
       const bool hovered = m_hovered == part;
       const bool pressed = m_pressed == part;
       const std::array<float, 4> fill = titleBarButtonFill(base, background, hovered, pressed, enabled);
-      premultiplied(color, fill, backgrounds ? m_alpha : 0.0F);
+      premultiplied(color, fill, backgrounds ? m_alpha * m_buttonAlpha : 0.0F);
       wlr_scene_rect_set_color(rect, color);
       const std::array<float, 4>& configured = enabled && (hovered || pressed) ? hoverGlyph : idleGlyph;
       // A symbol sits on its own button color when backgrounds are painted, and on the bar when they are not or when
@@ -1064,7 +1064,7 @@ namespace umbriel {
       const bool glyphVisible = style.buttonGlyph == TitleBarButtonGlyph::Always
           || (style.buttonGlyph == TitleBarButtonGlyph::Hover && (hovered || pressed));
       updateButtonIcon(
-          which, glyphColor, m_alpha * (enabled ? 1.0F : 0.35F), glyphVisible,
+          which, glyphColor, m_alpha * m_buttonAlpha * (enabled ? 1.0F : 0.35F), glyphVisible,
           style.titleShadow ? glyphOutline(glyphColor[3]) : std::nullopt
       );
     };
