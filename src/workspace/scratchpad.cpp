@@ -979,7 +979,9 @@ namespace umbriel {
       geometryChanged = true;
 
       for (Entry& entry : m_entries) {
-        if (entry.scratchpad != name || entry.view == nullptr || isCarried(entry.view)) {
+        if (entry.scratchpad != name
+            || entry.view == nullptr
+            || isCarried(entry.view)) {
           continue;
         }
         View* view = entry.view;
@@ -1847,10 +1849,9 @@ namespace umbriel {
           views.push_back(entry.view);
         }
       }
-      if (std::ranges::any_of(views, [&](const View* view) { return isCarried(view); })) {
-        if (Cursor* cursor = m_server->cursor()) {
-          cursor->resetMode();
-        }
+      if (Cursor* cursor = m_server->cursor(); cursor != nullptr
+          && std::ranges::any_of(views, [&](const View* view) { return isCarried(view); })) {
+        cursor->resetMode();
       }
       for (View* view : views) {
         refocusNeeded = restoreView(view, fallback, false, nullptr, RestoreTransition::Snap) || refocusNeeded;
