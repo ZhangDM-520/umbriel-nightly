@@ -198,7 +198,8 @@ namespace umbriel {
       int worldHeight = 0;
       double zoom = -1.0;
       float opacity = -1.0F;
-      float chromeAlpha = -1.0F;
+      float shadowAlpha = -1.0F;
+      bool spread = false;
       bool liveTarget = false;
       bool focused = false;
       bool dragging = false;
@@ -215,7 +216,8 @@ namespace umbriel {
             && worldHeight == other.worldHeight
             && zoom == other.zoom
             && opacity == other.opacity
-            && chromeAlpha == other.chromeAlpha
+            && shadowAlpha == other.shadowAlpha
+            && spread == other.spread
             && liveTarget == other.liveTarget
             && focused == other.focused
             && dragging == other.dragging
@@ -318,6 +320,9 @@ namespace umbriel {
       std::array<float, 4> badgeBackground{};
       std::string shortcut;
       size_t shortcutMatched = 0;
+      std::optional<CardLayoutKey> cachedLayout;
+      // One more effect sync is owed after the view's animation timelines stop, to write their final values.
+      bool effectsSettling = false;
       SpreadCard spread;
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
@@ -345,6 +350,14 @@ namespace umbriel {
     struct DesktopMirror {
       DesktopSurface* source = nullptr;
       wlr_scene_buffer* buffer = nullptr;
+      wlr_box lastSourceBox{};
+      int lastX = 0;
+      int lastY = 0;
+      int lastDestW = -1;
+      int lastDestH = -1;
+      int lastRadius = -1;
+      bool lastVisible = false;
+      bool opaqueDirty = true;
     };
 
     // Resolved stack entry, ordered bottom to top.
@@ -361,13 +374,18 @@ namespace umbriel {
       wlr_scene_shadow* shadow = nullptr;
       wlr_scene_rect* fill = nullptr;
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
-      int clipWidth = -1;
-      int clipHeight = -1;
-      int fillWidth = -1;
-      int fillHeight = -1;
-      int fillRadius = -1;
-      std::array<float, 4> fillColor{-1.0F, -1.0F, -1.0F, -1.0F};
-      bool fillEnabled = true;
+      // Last values written to the fill and the row clip; the layout skips a scene write whose target is unchanged.
+      mutable int clipX = -1;
+      mutable int clipY = -1;
+      mutable int clipWidth = -1;
+      mutable int clipHeight = -1;
+      mutable int fillX = -1;
+      mutable int fillY = -1;
+      mutable int fillWidth = -1;
+      mutable int fillHeight = -1;
+      mutable int fillRadius = -1;
+      mutable std::array<float, 4> fillColor{-1.0F, -1.0F, -1.0F, -1.0F};
+      mutable bool fillEnabled = true;
     };
 
     // One workspace in the spread's strip: a miniature (wallpaper copies plus every window's live copy) and its name.
@@ -502,6 +520,10 @@ namespace umbriel {
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
+    void hideCard(Card& card);
+    void layoutCardBadge(
+        Card& card, const PreviewMetrics& metrics, int contentW, int contentH, int scaledRadius, int titleBarH
+    ) const;
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
     wlr_scene_tree* cardParent(OutputState& state) const;
