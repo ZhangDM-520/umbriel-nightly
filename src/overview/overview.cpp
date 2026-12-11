@@ -545,8 +545,12 @@ namespace umbriel {
     if (card.cachedLayout.has_value() && *card.cachedLayout == layoutKey) {
       if (card.shadowTree != nullptr && card.shadowTree->node.enabled && card.shadowTree->node.parent != card.tree) {
         wlr_scene_node_set_position(&card.shadowTree->node, card.box.x, card.box.y);
+        presentPreviewNode(&card.shadowTree->node, card.box, card.presentedBox);
       }
       syncCardEffectsIfAnimating(card);
+      if (auto* frame = dynamic_cast<SsdFrame*>(card.frame.get())) {
+        frame->setButtonAlpha(static_cast<float>(1.0 - std::clamp(m_progress, 0.0, 1.0)));
+      }
       layoutCardBadge(card, metrics, contentW, contentH, scaledRadius, titleBarH);
       layoutCardControls(card, metrics, scaledRadius, titleBarH);
       return;
