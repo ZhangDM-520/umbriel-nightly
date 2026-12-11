@@ -506,6 +506,26 @@ namespace umbriel {
     }
   }
 
+  void View::onXwaylandFrameExtentsChanged(wl_listener* listener, void* data) {
+    View* self = wl_container_of(listener, self, m_xFrameExtentsChanged); // NOLINT(modernize-use-auto)
+    if (data != self->rootSurface()) {
+      return;
+    }
+    self->handleXwaylandFrameExtentsChanged();
+  }
+
+  void View::handleXwaylandFrameExtentsChanged() {
+    if (!m_mapped) {
+      return;
+    }
+    resyncXwaylandGeometry();
+    applyPresentedSize();
+    updateBlur();
+    if (Overview* overview = m_server->overview()) {
+      overview->onViewPresentationChanged(this);
+    }
+  }
+
   void View::onXwaylandSetIcon(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_xSetIcon); // NOLINT(modernize-use-auto)
     self->syncXwaylandIcon();

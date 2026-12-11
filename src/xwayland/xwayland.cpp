@@ -461,14 +461,16 @@ namespace umbriel {
     updatePrimaryOutput();
     m_primary->start(m_wlr);
     m_shapes->start(m_wlr);
-    const auto atoms = resolveAtoms<5>(
-        m_wlr->display_name, {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_NET_WM_ICON"}
+    const auto atoms = resolveAtoms<6>(
+        m_wlr->display_name,
+        {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_GTK_FRAME_EXTENTS", "_NET_WM_ICON"}
     );
+    m_frameExtents->start(m_wlr, atoms[4]);
     m_netActiveWindow = atoms[0];
     if (m_netActiveWindow == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_ACTIVE_WINDOW");
     }
-    m_netWmIcon = atoms[4];
+    m_netWmIcon = atoms[5];
     if (m_netWmIcon == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_WM_ICON");
     }
