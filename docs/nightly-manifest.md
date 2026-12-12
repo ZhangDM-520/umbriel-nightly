@@ -22,8 +22,8 @@ The 2026-12-12 replay pins 19 members on upstream `ae24886b`. Each member merged
 | 21 | `fix/floating-drag-restore-animation` | —           | `drag`       | rebased on #1023                                                                 |
 | 25 | `perf/overview-local`                 | —           | —            | **C19**                                                                          |
 | 30 | `xwayland-gtk-frame-extents`          | —           | —            | clean                                                                            |
-| 32 | `feat/g2-squircle-corners`            | —           | `render`     | G2 L4 corner coverage                                                            |
-| 33 | `fix/floating-minimize-stacking`      | —           | `animation`  | keep the minimizing window visible during focus handoff                          |
+| 32 | `feat/g2-squircle-corners`            | #1113       | `render`     | G2 L4 corner coverage                                                            |
+| 33 | `fix/floating-minimize-stacking`      | #1130       | `animation`  | keep the minimizing window visible during focus handoff                          |
 | 34 | `fix/scratchpad-launcher-token`       | —           | `scratchpad` | **C20**                                                                          |
 
 ## Pinned inputs
@@ -70,7 +70,7 @@ The scratchpad transition cell carries both the restore fade and the nightly's `
 
 ### C11 — 19 × 14, `src/workspace/scratchpad.cpp`
 
-`isCarried()` is `Cursor::isDraggingView()` behind a null check, so it covers a drag but not a resize grab. Both carry guards keep the resize clause:
+`isCarried()` is `Cursor::isDraggingView()` behind a null check, so it covers a drag but not a resize grab. The usable-area remap keeps the resize clause:
 
 ```cpp
         if (entry.scratchpad != name
@@ -79,7 +79,7 @@ The scratchpad transition cell carries both the restore fade and the nightly's `
             || (cursor != nullptr && cursor->isResizingView(entry.view))) {
 ```
 
-The `cursor` local is restored in `refreshOutputGeometry` for it, and the pad-removal guard becomes `isCarried(view) || cursor->isResizingView(view)`.
+Pad removal cancels both a resize of the pad workspace and a drag or resize of a member.
 
 Do **not** widen `isCarried()` to cover resizing: it is also the admission and restore guard, where a resize grab is cancelled rather than the operation refused.
 
@@ -93,8 +93,34 @@ The pad-card alpha and the cached card layout are orthogonal. The card keeps `pr
 
 The layer harness client includes and binds both protocols. Its registry handler keeps the fractional scale manager for scaled layers and XDG activation for inherited launcher token tests.
 
+### C21 — underfull alignment and tiled-edge checks
+
+Apply the retained branch's `underfull_strip = "start"` cutover to all remaining harness fixtures. The tiled-edge fixture still checks drag travel and the settled position.
+
+### C22 — animated restore and the title-bar fixture
+
+Compare title-bar and client alignment during the transition, then advance the frozen animation clock with the client still stopped. Check the same strict 480×300 size before and after client acknowledgment.
+
+### C23 — L4 mask and title-bar probes
+
+Keep the small- and large-radius glyph and control checks. Use a larger L4 contour for the outside-mask probes so they stay outside the frame above and below the title-bar seam at both scales.
+
 The standing backdrop helper and title-bar fill pixel sample are carried forward.
 
 ## Verification
 
-Run the debug build, fresh Meson units and doc-sync, clang-format, clang-tidy, docs format, and the full headless harness at four instances. Stress new and materially changed checks and compare unexpected failures with pristine pinned upstream.
+Run the debug build, fresh Meson units and doc-sync, clang-format, clang-tidy, docs format, and the full headless harness at four instances. Stress new and materially changed checks and compare unexpected failures with pristine pinned upstream. The final source and fixture run passed 597 of 600 headless checks. The three failures reproduced on pristine `ae24886b` with the same signatures:
+
+- `animation/drag_toggle` reported a re-tile width of 2 halfway through the animation.
+- `output/two_output_containment` missed a frame change at the home strip edge.
+- `protocol/color_management` reported an unexpected extended-linear transfer function on the probe surface.
+
+Meson passed 196 of 197 runnable checks, including doc sync and the L4 corner test. The EGL import flag check failed on both trees. `eis-socket` and `global-shortcuts-store` could not link on either tree because of the host's GCC 17 `std::filesystem` ABI. The debug build, source and Markdown format checks, and clang-tidy passed.
+
+The scratchpad opacity control failed the focused-ring and card-shadow checks. Removing either layer-client protocol binding failed the corresponding launcher or scale-hint check. Existing checks did not distinguish removal of the resize release flush. The C19 cache key and both C11 resize guards lack independent negative controls.
+
+The targeted stress gate passed 120 runs across 15 checks with up to four concurrent compositor instances.
+
+## Publication
+
+The candidate is staged for review. The fork lease is `c83d77bbdb071abe54a3a5ce836a63ef765b05f0`.
