@@ -13,7 +13,7 @@ enabled = false
 tiled_edge_resize = true
 
 [layout.scrolling]
-center_underfull_strip = false
+underfull_strip = "start"
 default_extent_fraction = 0.4
 CFG
 "$UMBRIEL" msg config-reload > /dev/null

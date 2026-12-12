@@ -75,7 +75,7 @@ fi
 cat >> "$UMBRIEL_CONFIG" <<'CFG'
 
 [layout.scrolling]
-center_underfull_strip = false
+underfull_strip = "start"
 CFG
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" msg workspace-switch --index 2 > /dev/null
