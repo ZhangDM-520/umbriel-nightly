@@ -565,6 +565,19 @@ namespace umbriel {
             && (req["cmd"] == "effect-audio" || req["cmd"] == "effect-uniforms"))) {
       return dispatchRequest(connection, req, line.size() + 1);
     }
+    if (req.is_object() && req.contains("cmd")) {
+      if (req["cmd"] == "capabilities") {
+        return R"({"ok":{"launch_exec":true}})";
+      }
+      if (req["cmd"] == "register-launch-process") {
+        const auto token = req.find("token");
+        return token != req.end()
+                && token->is_string()
+                && m_server->activation().registerLaunchProcess(token->get_ref<const std::string&>(), connection.fd)
+            ? R"({"ok":null})"
+            : R"({"err":"launch process registration rejected"})";
+      }
+    }
     std::string launchToken;
     if (req.is_object()) {
       if (const auto token = req.find("launch_token"); token != req.end()) {

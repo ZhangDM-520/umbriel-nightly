@@ -174,6 +174,7 @@ namespace {
 
     heading("Other");
     row("help | -h | --help", "show this help");
+    row("launch-exec -- <program> [args...]", "run a program with launch placement");
     row("-v | -V | --version", "print version");
 
     std::println(
@@ -484,6 +485,14 @@ int main(int argc, char** argv) {
 #endif
   if (argc >= 2) {
     auto isHelpFlag = [](const char* arg) { return std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0; };
+
+    if (std::strcmp(argv[1], "launch-exec") == 0) {
+      if (argc < 4 || std::strcmp(argv[2], "--") != 0) {
+        std::println(stderr, "Usage: umbriel launch-exec -- <program> [args...]");
+        return EXIT_FAILURE;
+      }
+      return umbriel::runLaunchExec(argv + 3);
+    }
 
     // `config validate` and `config schema` read the config without a running compositor; the other verbs are runtime
     // overrides in the running one.

@@ -655,6 +655,36 @@ namespace umbriel {
     }
   }
 
+  bool Activation::registerLaunchProcess(const std::string& tokenName, int socket) {
+    auto* token = launcherScratchpadToken(m_activation, tokenName);
+    auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+    const auto* pads = m_server.scratchpadManager();
+    if (watch == nullptr
+        || watch->launchPidFd >= 0
+        || watch->launchWorkspace == nullptr
+        || watch->launchWorkspace->workspace == nullptr
+        || pads == nullptr
+        || !pads->hasScratchpad(watch->launchScratchpad)) {
+      return false;
+    }
+    ucred credentials{};
+    socklen_t length = sizeof(credentials);
+    if (getsockopt(socket, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0 || credentials.pid <= 0) {
+      return false;
+    }
+    const int pidfd = peerPidfd(socket);
+    if (pidfd < 0) {
+      return false;
+    }
+    if (!processAlive(pidfd)) {
+      close(pidfd);
+      return false;
+    }
+    watch->launchPid = credentials.pid;
+    watch->launchPidFd = pidfd;
+    return true;
+  }
+
   void Activation::completeIpcLaunch(std::string_view tokenName, pid_t pid) {
     if (m_activation == nullptr || tokenName.empty() || pid <= 0) {
       return;
