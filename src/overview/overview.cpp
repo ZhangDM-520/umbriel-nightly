@@ -156,6 +156,24 @@ namespace umbriel {
       premultiplied(out.data(), base, static_cast<float>(std::clamp(opacity, 0.0, 1.0)));
       return out;
     }
+    void layoutWorkspaceBackground(
+        wlr_scene_rect* background, const wlr_box& box, int radius, const std::array<float, 4>& color
+    ) {
+      if (background == nullptr) {
+        return;
+      }
+      if (color[3] <= 0.001F) {
+        wlr_scene_node_set_enabled(&background->node, false);
+        return;
+      }
+
+      wlr_scene_node_set_enabled(&background->node, true);
+      wlr_scene_node_set_position(&background->node, box.x, box.y);
+      wlr_scene_rect_set_size(background, box.width, box.height);
+      wlr_scene_rect_set_color(background, color.data());
+      wlr_scene_rect_set_clipped_region(background, clipped_region_get_default());
+      wlr_scene_rect_set_corner_radii(background, corner_radii_all(radius));
+    }
     // A scene buffer's opaque region is in its destination coordinates, so a scaled copy of a surface needs the
     // surface's region scaled with it. Edges round inward: a pixel the opaque area only partly covers stays
     // see-through.
