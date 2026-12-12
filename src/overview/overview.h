@@ -192,6 +192,41 @@ namespace umbriel {
     struct Card;
     struct OutputState;
 
+    struct CardLayoutKey {
+      wlr_box geometry{};
+      int worldWidth = 0;
+      int worldHeight = 0;
+      double zoom = -1.0;
+      float opacity = -1.0F;
+      float shadowAlpha = -1.0F;
+      bool spread = false;
+      bool liveTarget = false;
+      bool focused = false;
+      bool dragging = false;
+      bool fullscreen = false;
+      bool maximized = false;
+      bool urgent = false;
+
+      bool operator==(const CardLayoutKey& other) const {
+        return geometry.x == other.geometry.x
+            && geometry.y == other.geometry.y
+            && geometry.width == other.geometry.width
+            && geometry.height == other.geometry.height
+            && worldWidth == other.worldWidth
+            && worldHeight == other.worldHeight
+            && zoom == other.zoom
+            && opacity == other.opacity
+            && shadowAlpha == other.shadowAlpha
+            && spread == other.spread
+            && liveTarget == other.liveTarget
+            && focused == other.focused
+            && dragging == other.dragging
+            && fullscreen == other.fullscreen
+            && maximized == other.maximized
+            && urgent == other.urgent;
+      }
+    };
+
     struct CardSurface {
       Card* card = nullptr;
       // The window whose surface tree holds `surface`: the card's own, or a dialog attached to it.
@@ -294,6 +329,9 @@ namespace umbriel {
         bool focused = false;
       };
       std::optional<TransientState> transient;
+      std::optional<CardLayoutKey> cachedLayout;
+      // One more effect sync is owed after the view's animation timelines stop, to write their final values.
+      bool effectsSettling = false;
       SpreadCard spread;
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
@@ -321,6 +359,14 @@ namespace umbriel {
     struct DesktopMirror {
       DesktopSurface* source = nullptr;
       wlr_scene_buffer* buffer = nullptr;
+      wlr_box lastSourceBox{};
+      int lastX = 0;
+      int lastY = 0;
+      int lastDestW = -1;
+      int lastDestH = -1;
+      int lastRadius = -1;
+      bool lastVisible = false;
+      bool opaqueDirty = true;
     };
 
     // Resolved stack entry, ordered bottom to top.
@@ -337,6 +383,18 @@ namespace umbriel {
       wlr_scene_shadow* shadow = nullptr;
       wlr_scene_rect* fill = nullptr;
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
+      // Last values written to the fill and the row clip; the layout skips a scene write whose target is unchanged.
+      mutable int clipX = -1;
+      mutable int clipY = -1;
+      mutable int clipWidth = -1;
+      mutable int clipHeight = -1;
+      mutable int fillX = -1;
+      mutable int fillY = -1;
+      mutable int fillWidth = -1;
+      mutable int fillHeight = -1;
+      mutable int fillRadius = -1;
+      mutable std::array<float, 4> fillColor{-1.0F, -1.0F, -1.0F, -1.0F};
+      mutable bool fillEnabled = true;
     };
 
     // One workspace in the spread's strip: a miniature (wallpaper copies plus every window's live copy) and its name.
@@ -492,6 +550,10 @@ namespace umbriel {
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
+    void hideCard(Card& card);
+    void layoutCardBadge(
+        Card& card, const PreviewMetrics& metrics, int contentW, int contentH, int scaledRadius, int titleBarH
+    ) const;
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
     wlr_scene_tree* cardParent(OutputState& state) const;
@@ -542,6 +604,9 @@ namespace umbriel {
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();
+    // A card's effect slots mirror its view's animation timelines: a sync while they run writes their progress, and
+    // one sync after they stop writes the final values and detaches them. An unchanged slot needs no re-bind.
+    void syncCardEffectsIfAnimating(Card& card);
     // The window a focus or close action would act on right now: the focused view of the active workspace on the
     // output holding the cursor. Null when that workspace is empty, which is also when those actions do nothing.
     View* liveTargetView() const;
@@ -553,7 +618,7 @@ namespace umbriel {
     bool handleShortcutKey(uint32_t keysym);
     void refreshShortcutMatches();
     void clearShortcutInput();
-    void updateShortcutAssignments();
+    bool updateShortcutAssignments();
 
     // `releaseVelocity` is the speed a gesture left behind, in overview progress per second, and is zero for every
     // other caller: it starts the zoom spring from the speed the fingers had instead of from rest.
