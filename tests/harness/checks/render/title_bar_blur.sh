@@ -360,8 +360,8 @@ for side in left right; do
   "$UMBRIEL" msg overview-close >/dev/null
 done
 
-# The frame's top arc can extend below the title bar into transparent content. Both blur nodes must follow it.
-sed -i 's/^corner_radius = 16$/corner_radius = 50/; s/^border_width = 2$/border_width = 0/; s/#0000FFFF/#00000040/g' "$UMBRIEL_CONFIG"
+# A large L4 corner extends below the title bar into transparent content. Both blur nodes must follow it.
+sed -i 's/^corner_radius = 16$/corner_radius = 80/; s/^border_width = 2$/border_width = 0/; s/#0000FFFF/#00000040/g' "$UMBRIEL_CONFIG"
 for scale in 1 1.25; do
   sed -i "s/^scale = .*$/scale = $scale/" "$UMBRIEL_CONFIG"
   reload
