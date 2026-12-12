@@ -13,7 +13,7 @@ gap = 20
 [layout.scrolling]
 default_extent_fraction = 0.5
 center_focused = "never"
-center_underfull_strip = false
+underfull_strip = "start"
 [layout.struts]
 left = 17
 right = 23

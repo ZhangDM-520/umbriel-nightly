@@ -105,7 +105,7 @@ While the scratchpad [shows one window at a time](#one-window-at-a-time), that w
 
 ### Launching into the open scratchpad
 
-Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window.
+Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window. A new process started by a layer-shell launcher can inherit the destination even if the application does not redeem the token itself.
 
 Set `capture_launches = false` on a named scratchpad to keep launches out of it. A pad with `capture_launches = false` is never a launch destination: applications launched while it is shown, through `spawn`, a launcher, or one of its own windows, open on the workspace under it, whichever way the pad is shown. Windows still join it through `window-move-to-scratchpad`, a `default_scratchpad` rule, its own `spawn_when_empty`, or as a dialog of one of its windows. The implicit `default` scratchpad always captures launches. Without a `spawn_when_empty` command, such a pad has nothing to show while empty: showing it does nothing, and an emptied pad that is still open closes instead.
 
@@ -121,6 +121,16 @@ The destination is recorded at launch. Hiding the pad before the application map
 Closing the last member leaves the empty pad open. Toggle it to dismiss it, or set [`hide_when_empty`](#hiding-an-emptied-scratchpad) to hide it automatically. Restoring the last member to its workspace hides the pad. A pad showing one window at a time also hides when that selected window closes.
 
 Explicit output, workspace, scratchpad, or enabled pinning rules take priority over the captured scratchpad destination. Unrelated windows without a launch token keep their normal placement. Activating an existing application window does not move it into the scratchpad.
+
+### Dropping a window on an open pad
+
+Drag a window over an open modal scratchpad on any output and release it there: the window joins that pad. A non-modal pad leaves background drags alone. A floating window that is already a member of a scratchpad still showing on screen moves its own pad instead, which takes the window with it; a tiled member stays in that pad, placed by its layout like any other drop there. A floating pad keeps the point you dropped it at; a pad with a layout places the window by layout order. Restoring it later returns it to the workspace the drag started from.
+
+Two drags are declined and stay on their workspace: a lifted tab group, and a pinned window. A declined drop never animates above the pad.
+
+While you are dragging a scratchpad window it belongs to the drag, not to the pad, so the window actions do not apply: `window-move-to-scratchpad`, `window-restore-from-scratchpad`, `window-toggle-scratchpad`, `window-toggle-pinned`, the layout and size actions, and a move to a workspace report an error and change nothing until you release. Opening or closing the pad itself still works, and the drop decides what happens: a window released over the visible pad joins it, and a member released while its pad is hidden leaves that pad and lands where you dropped it, joining the pad that is showing there. Closing a pad under a drag does not take its member off screen, and opening one does not pull the dragged window out of the pointer's hands.
+
+Moving a window into a scratchpad with `window-move-to-scratchpad` uses the pad's output. A pad that is still showing keeps that output even when it is empty, so the window joins it there instead of following the pointer; a hidden pad appears on the pointer's output the next time it is shown.
 
 ### Window rules
 
@@ -210,7 +220,7 @@ Fullscreen and maximized windows continue to fit their monitor, and their saved 
 
 ## Visibility and focus
 
-Showing a populated scratchpad focuses its most recently focused member. Hiding it returns focus to a workspace window. Opening the workspace overview hides every visible scratchpad without removing its stored windows. While the overview is open, including its closing animation, scratchpad actions and window rules do not show a scratchpad.
+Showing a populated scratchpad focuses its most recently focused member. Hiding it returns focus to a workspace window. Opening the workspace overview fades every visible scratchpad out inside the workspace preview it covered, over the opening animation, and then hides it without removing its stored windows. A gesture that never opens the overview leaves the pad as it was. While the overview is open, including its closing animation, scratchpad actions and window rules do not show a scratchpad.
 
 A visible scratchpad owns its output's input. The pointer reaches only its windows, pinned windows, and layer surfaces such as panels; the workspace windows behind it get neither clicks, hover, nor Mod-drags. Clicking the backdrop hides the scratchpad and focuses the workspace. Any other focus change to a workspace window there also hides it, such as `window-focus` or an application activating, and so does switching or swiping to another workspace on that output unless the scratchpad is sticky. With focus following the mouse, moving the pointer onto the scratchpad's output focuses the scratchpad.
 
@@ -243,9 +253,9 @@ Fullscreen, pinned, and maximize-to-edges state are cleared when a window enters
 
 ## Moving scratchpad windows
 
-Workspace move bindings remove the focused window from its scratchpad and send it to the selected workspace, restoring its saved tiled or floating state. Use `window-move-to-workspace <workspace> [--output <output>]` to follow the window, or `window-move-to-workspace-silent <workspace> [--output <output>]` to keep the current workspace active. The next and previous variants work too, using the active workspace on the scratchpad's output as their starting point. Other members stay in the scratchpad. Moving its last member out hides the scratchpad.
+Workspace move bindings remove the focused window from its scratchpad and send it to the selected workspace, restoring its saved tiled or floating state. The window fades in there over [`animation.scratchpad`](animation.md#animation); a silent move to a workspace that is not active fills it in at full opacity, since it is not on screen. Use `window-move-to-workspace <workspace> [--output <output>]` to follow the window, or `window-move-to-workspace-silent <workspace> [--output <output>]` to keep the current workspace active. The next and previous variants work too, using the active workspace on the scratchpad's output as their starting point. Other members stay in the scratchpad. Moving its last member out hides the scratchpad.
 
-Dragging a scratchpad window does not restore it. Dragging one member to another output moves the whole scratchpad there while preserving the other members' relative positions.
+Dragging a scratchpad window while its pad stays open does not restore it. Dragging one member to another output moves the whole scratchpad there while preserving the other members' relative positions. Hiding the pad mid-drag lets the release drop the carried window onto the workspace or open modal pad under the pointer.
 
 If its output disconnects, the scratchpad temporarily moves to another enabled output and returns when the original output becomes available, unless the user has deliberately moved it elsewhere.
 

@@ -246,6 +246,7 @@ namespace umbriel {
           boolean("background_render", &W::backgroundRender),
           boolean("block_capture", &W::blockCapture),
           boolean("tearing", &W::allowTearing),
+          boolean("supersample", &W::supersample),
           boolean("blur", &W::blur),
           boolean("blur_popups", &W::blurPopups),
           boolean("blur_client_requests", &W::blurClientRequests),
@@ -276,6 +277,8 @@ namespace umbriel {
                {"forced", TitleBarMode::Forced},
                {"off", TitleBarMode::Off}}
           ),
+          boolean("title_bar_is_overlay", &W::titleBarIsOverlay),
+          registry::choice("title_bar_color_source", &W::titleBarColorSource, titleBarColorSources()),
           registry::custom<W>(
               "title_bar_buttons", registry::KeyDescription("string_array").withValues(titleBarButtonNames()),
               [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
@@ -431,6 +434,7 @@ namespace umbriel {
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
           registry::boolean("blur_optimized", &L::optimized),
+          registry::boolean("supersample", &L::supersample),
           registry::boolean("block_capture", &L::blockCapture),
       };
       return fields;

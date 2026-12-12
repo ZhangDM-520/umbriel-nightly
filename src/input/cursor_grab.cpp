@@ -146,7 +146,11 @@ namespace umbriel {
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
         scratchpad != nullptr && !tiled && scratchpad->contains(view)) {
+      const bool wasMaximized = view->maximizedToEdges() || view->floatingMaximized();
       view->restoreMaximizedForMove();
+      if (wasMaximized) {
+        view->setPosition(view->layoutTargetX(), view->layoutTargetY());
+      }
     }
 
     if (!tiled && (view->region() || view->floatingMaximized())) {
@@ -234,7 +238,7 @@ namespace umbriel {
   }
 
   bool Cursor::beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag) {
-    if (view == nullptr || !view->mapped() || button == 0) {
+    if (view == nullptr || !view->mapped() || button == 0 || view->scheduledFullscreen() || view->currentFullscreen()) {
       return false;
     }
     if (!isPassthrough()) {
@@ -297,9 +301,7 @@ namespace umbriel {
       return false;
     }
     setActiveConstraint(nullptr);
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false, false);
-    }
+    view->dropMaximizedForResize();
 
     const wlr_box& presented = view->presentedBox();
     const wlr_box geometry{view->layoutX(), view->layoutY(), presented.width, presented.height};
@@ -317,6 +319,7 @@ namespace umbriel {
     };
     m_grabButton = button;
     view->beginFloatingResize(edges);
+    view->beginResizePhysics(edges);
     updateInteractiveCursor(view);
     return true;
   }
@@ -442,7 +445,7 @@ namespace umbriel {
       const int width = view->floatingSize()[0];
       const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
       view->restoreMaximizedForMove();
-      view->clearRegion(false);
+      view->clearRegion(true);
       grab.preDragX = view->layoutTargetX();
       grab.preDragY = view->layoutTargetY();
       const auto restored = view->floatingSize();
@@ -463,7 +466,7 @@ namespace umbriel {
           grab.sourceWidth = grab.tabGroup.home.width;
         }
       }
-      grab.sourceWorkspace->layoutDetach(grab.view);
+      grab.sourceWorkspace->layoutDetach(grab.view, true);
     }
     grab.view->enterDragPresentation(restoredForMove);
     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
@@ -668,6 +671,36 @@ namespace umbriel {
     Output* destination =
         m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
     Workspace* workspace = dropWorkspace(*m_server, *view, destination);
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
+        scratchpad != nullptr && destination != nullptr) {
+      const bool fromHiddenPad = scratchpad->memberOfHiddenPad(view);
+      // A modal pad showing on the drop output adopts the window instead of the workspace underneath it. A member of a
+      // hidden pad has already left its pad with the pointer, so the visible pad adopts it; a member of a pad that is
+      // still showing roams with it instead. A lifted tab group or pin gesture keeps the workspace drop.
+      if ((!scratchpad->contains(view) || fromHiddenPad)
+          && grab->tabGroup.tabs.empty()
+          && grab->target != DragTarget::Pinned
+          && scratchpad->dropInto(view, destination, grab->sourceWorkspace, dropX, dropY)) {
+        resetMode();
+        m_server->focusView(view, FocusReason::DragDrop);
+        return;
+      }
+      // A member released while its pad is hidden leaves the pad with the pointer so it lands where released rather
+      // than vanishing with the pad. A visible pad follows the window instead.
+      if (fromHiddenPad) {
+        scratchpad->dropOut(view, destination);
+        for (View* tab : grab->tabGroup.tabs) {
+          if (tab != view && scratchpad->memberOfHiddenPad(tab)) {
+            scratchpad->dropOut(tab, destination);
+          }
+        }
+        // The window left its pad, so the drop now belongs to the workspace under the pointer: the grab still aims at
+        // the closed pad's layout. Set the workspace before refinement so a no-target area (e.g. a panel) still lands.
+        workspace = dropWorkspace(*m_server, *view, destination);
+        grab->drop = DropTarget{.workspace = workspace};
+        updateDropTarget();
+      }
+    }
     if (grab->target == DragTarget::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     } else {
@@ -856,7 +889,11 @@ namespace umbriel {
 
   void Cursor::processResize() {
     auto* grab = std::get_if<FloatingResizeGrab>(&m_grab);
-    if (grab == nullptr || grab->view == nullptr) {
+    if (grab == nullptr
+        || grab->view == nullptr
+        || !grab->view->floating()
+        || grab->view->scheduledFullscreen()
+        || grab->view->currentFullscreen()) {
       resetMode();
       return;
     }
@@ -904,7 +941,26 @@ namespace umbriel {
       }
     }
 
-    grab->view->resizeFloating(newRight - newLeft, newBottom - newTop);
+    // The configure goes out now, so the client's latency is unchanged. The scene catches up in flushResizeTarget,
+    // once for however many events this frame carried: the presentation is a layout pipeline, and a 200 Hz pointer
+    // would otherwise run it 200 times a second.
+    const wlr_box target{newLeft, newTop, newRight - newLeft, newBottom - newTop};
+    grab->pending = target;
+    grab->pendingValid = true;
+    grab->view->requestFloatingResize(target);
+    grab->view->scheduleFrame();
+  }
+
+  void Cursor::flushResizeTarget() {
+    auto* grab = std::get_if<FloatingResizeGrab>(&m_grab);
+    if (grab == nullptr || !grab->pendingValid) {
+      return;
+    }
+    grab->pendingValid = false;
+    if (grab->view == nullptr || !grab->view->mapped()) {
+      return;
+    }
+    grab->view->applyFloatingResize(grab->pending);
   }
 
   void Cursor::revealClickedTile(View* view) {

@@ -5,10 +5,14 @@
 // a bar opening a menu: the first left press switches the layer to on-demand and opens a grabbing xdg_popup.
 // `popup-on-release` batches the release until the pointer frame and anchors its menu at the last valid position.
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
+// LAYER_ACTIVATION_TOKEN requests and prints an activation token on a keyboard press.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
+// `log-scale` prints "scale N/120" for every preferred fractional scale the surface receives. `hold-map` creates the
+// surface without committing it and prints "held"; the control command `map` commits it, so a check can change the
+// rules the surface maps under.
 // `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
 // surface right after another request, as a shell OSD does.
 
@@ -18,6 +22,8 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 
+#include "fractional-scale-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -57,10 +63,15 @@ namespace {
     wl_shm* shm = nullptr;
     wl_subcompositor* subcompositor = nullptr;
     zwlr_layer_shell_v1* layerShell = nullptr;
+    wp_fractional_scale_manager_v1* fractionalScaleManager = nullptr;
+    wp_fractional_scale_v1* fractionalScale = nullptr;
+    bool logScale = false;
+    bool holdMap = false;
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
     xdg_wm_base* wmBase = nullptr;
+    xdg_activation_v1* activation = nullptr;
     wl_surface* popupSurface = nullptr;
     xdg_surface* popupXdgSurface = nullptr;
     xdg_popup* popup = nullptr;
@@ -359,9 +370,25 @@ namespace {
   void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close(fd); }
   void keyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { std::println("keyboard-enter"); }
   void keyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) { std::println("keyboard-leave"); }
-  void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t keyState) {
+  void activationTokenDone(void*, xdg_activation_token_v1* request, const char* token) {
+    std::println("activation-token {}", token);
+    xdg_activation_token_v1_destroy(request);
+  }
+
+  constexpr xdg_activation_token_v1_listener kActivationTokenListener = {.done = activationTokenDone};
+
+  void keyboardKey(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, uint32_t keyState) {
     std::println("keyboard-key code={} state={}", key, keyState);
     auto& state = *static_cast<State*>(data);
+    if (std::getenv("LAYER_ACTIVATION_TOKEN") != nullptr
+        && state.activation != nullptr
+        && keyState == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      auto* request = xdg_activation_v1_get_activation_token(state.activation);
+      xdg_activation_token_v1_add_listener(request, &kActivationTokenListener, nullptr);
+      xdg_activation_token_v1_set_serial(request, serial, state.seat);
+      xdg_activation_token_v1_set_surface(request, state.surface);
+      xdg_activation_token_v1_commit(request);
+    }
     if (state.releaseOnEscape && key == 1 && keyState == WL_KEYBOARD_KEY_STATE_RELEASED) {
       zwlr_layer_surface_v1_set_keyboard_interactivity(
           state.layerSurface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
@@ -562,6 +589,12 @@ namespace {
       .name = seatName,
   };
 
+  void preferredScale(void*, wp_fractional_scale_v1*, uint32_t scale) { std::println("scale {}/120", scale); }
+
+  const wp_fractional_scale_v1_listener kFractionalScaleListener = {
+      .preferred_scale = preferredScale,
+  };
+
   void registryGlobal(void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t version) {
     auto& state = *static_cast<State*>(data);
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
@@ -578,6 +611,13 @@ namespace {
       state.layerShell = static_cast<zwlr_layer_shell_v1*>(
           wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, std::min(version, 4U))
       );
+    } else if (std::strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0) {
+      state.fractionalScaleManager = static_cast<wp_fractional_scale_manager_v1*>(
+          wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1)
+      );
+    } else if (std::strcmp(interface, xdg_activation_v1_interface.name) == 0) {
+      state.activation =
+          static_cast<xdg_activation_v1*>(wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1));
     } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
       state.wmBase =
           static_cast<xdg_wm_base*>(wl_registry_bind(registry, name, &xdg_wm_base_interface, std::min(version, 6U)));
@@ -607,7 +647,7 @@ int main(int argc, char** argv) {
         "usage: layer-client <output> <exclusive-size-or-zero-background> [bottom-layer|overlay-layer] "
         "[log-configures] [commit-on-stdin] "
         "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
-        "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right]"
+        "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right] [log-scale] [hold-map]"
     );
     return EXIT_FAILURE;
   }
@@ -638,6 +678,10 @@ int main(int argc, char** argv) {
       state.keyboardInteractivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
     } else if (option == "release-on-escape") {
       state.releaseOnEscape = true;
+    } else if (option == "log-scale") {
+      state.logScale = true;
+    } else if (option == "hold-map") {
+      state.holdMap = true;
     } else if (option == "commit-on-stdin") {
       commitOnStdin = true;
     } else if (option == "log-configures") {
@@ -694,6 +738,7 @@ int main(int argc, char** argv) {
       || state.shm == nullptr
       || state.layerShell == nullptr
       || ((state.popupOnClick || state.popupOnRelease) && (state.wmBase == nullptr || state.seat == nullptr))
+      || (state.logScale && state.fractionalScaleManager == nullptr)
       || selected == state.outputs.end()) {
     std::println(stderr, "layer-client: missing protocol or output '{}'", outputName);
     return EXIT_FAILURE;
@@ -725,6 +770,11 @@ int main(int argc, char** argv) {
       state.layerShell, state.surface, (*selected)->resource, layer, "umbriel-output-restore-regression"
   );
   zwlr_layer_surface_v1_add_listener(state.layerSurface, &kLayerSurfaceListener, &state);
+  if (state.logScale) {
+    state.fractionalScale =
+        wp_fractional_scale_manager_v1_get_fractional_scale(state.fractionalScaleManager, state.surface);
+    wp_fractional_scale_v1_add_listener(state.fractionalScale, &kFractionalScaleListener, &state);
+  }
   if (state.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
     zwlr_layer_surface_v1_set_keyboard_interactivity(state.layerSurface, state.keyboardInteractivity);
   }
@@ -749,13 +799,17 @@ int main(int argc, char** argv) {
     zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, exclusiveSize);
   }
   zwlr_layer_surface_v1_set_anchor(state.layerSurface, anchors);
-  if (commitOnStdin) {
-    std::println("waiting");
-    char byte = 0;
-    while (read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') {
+  if (state.holdMap) {
+    std::println("held");
+  } else {
+    if (commitOnStdin) {
+      std::println("waiting");
+      char byte = 0;
+      while (read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') {
+      }
     }
+    wl_surface_commit(state.surface);
   }
-  wl_surface_commit(state.surface);
 
   const bool control = std::getenv("LAYER_CONTROL") != nullptr;
   while (!state.closed && wl_display_dispatch_pending(state.display) >= 0) {
@@ -800,8 +854,17 @@ int main(int argc, char** argv) {
   if (state.pointer != nullptr) {
     wl_pointer_release(state.pointer);
   }
+  if (state.activation != nullptr) {
+    xdg_activation_v1_destroy(state.activation);
+  }
   if (state.wmBase != nullptr) {
     xdg_wm_base_destroy(state.wmBase);
+  }
+  if (state.fractionalScale != nullptr) {
+    wp_fractional_scale_v1_destroy(state.fractionalScale);
+  }
+  if (state.fractionalScaleManager != nullptr) {
+    wp_fractional_scale_manager_v1_destroy(state.fractionalScaleManager);
   }
   zwlr_layer_surface_v1_destroy(state.layerSurface);
   wl_surface_destroy(state.surface);

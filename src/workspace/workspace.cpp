@@ -468,6 +468,9 @@ namespace umbriel {
 
   void Workspace::setFocusedView(View* view, bool raise, bool settleLayers) {
     if (view == nullptr || view->workspace() == this) {
+      if (raise || view != m_focusedView) {
+        m_minimizeOutgoing = nullptr;
+      }
       if (m_focusedView != view) {
         View* previous = m_focusedView;
         m_focusedView = view;
@@ -503,6 +506,34 @@ namespace umbriel {
       if (view != nullptr && view->tiled() && m_layout->columnOf(view) >= 0 && view != coveringTile()) {
         endCovering();
       }
+    }
+  }
+
+  void Workspace::focusAfterMinimize(View& outgoing, View& replacement, bool fading) {
+    const auto& from = outgoing.sceneTree()->node;
+    const auto& to = replacement.sceneTree()->node;
+    bool deferRaise = false;
+    if (fading && replacement.floating() && from.parent == to.parent) {
+      for (const wl_list* link = from.link.prev; link != &from.parent->children; link = link->prev) {
+        if (link == &to.link) {
+          deferRaise = true;
+          break;
+        }
+      }
+    }
+    m_server->focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
+    if (deferRaise && m_focusedView == &replacement) {
+      m_minimizeOutgoing = &outgoing;
+    }
+  }
+
+  void Workspace::finishMinimizeHandoff(const View& outgoing) {
+    if (m_minimizeOutgoing != &outgoing) {
+      return;
+    }
+    m_minimizeOutgoing = nullptr;
+    if (active() && outgoing.minimized() && m_focusedView != nullptr) {
+      setFocusedView(m_focusedView);
     }
   }
 
@@ -660,6 +691,9 @@ namespace umbriel {
   View* Workspace::removeView(View* view, bool reconcile) {
     if (view == nullptr) {
       return nullptr;
+    }
+    if (m_minimizeOutgoing == view) {
+      m_minimizeOutgoing = nullptr;
     }
     if (!view->pinned()) {
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
@@ -1731,8 +1765,10 @@ namespace umbriel {
       }
 
       if (m_layout->columnOf(view) < 0) {
-        // Floating (non-fullscreen): clip + enable against the home output.
-        if (usableChanged) {
+        // Floating (non-fullscreen): clip + enable against the home output. The pointer owns a window it carries, so
+        // an arrange that follows a pad show, hide or output move leaves it where the drag put it.
+        Cursor* cursor = m_group->server()->cursor();
+        if (usableChanged && (cursor == nullptr || !cursor->isDraggingView(view))) {
           view->clampFloatingPosition();
         }
         syncViewPresentation(view);
@@ -3473,6 +3509,8 @@ namespace umbriel {
 
   void Workspace::applyLayoutConfig(ResolvedLayoutConfig layoutConfig) {
     const bool centerFocusedChanged = m_layoutConfig.scrolling.centerFocused != layoutConfig.scrolling.centerFocused;
+    // A live centered rest carries a scroll offset derived from the strip's alignment, so re-judge it when that moves.
+    const bool underfullStripChanged = m_layoutConfig.scrolling.underfullStrip != layoutConfig.scrolling.underfullStrip;
     const bool strutsChanged = m_layoutConfig.struts != layoutConfig.struts;
     const bool directionChanged = m_layoutConfig.scrolling.direction != layoutConfig.scrolling.direction;
     // When moving to/from scrolling, the current extents are remembered/restored.
@@ -3490,7 +3528,7 @@ namespace umbriel {
       m_layout->setConstraints(&viewLayoutConstraints);
       if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
         const int focusedColumn = m_focusedView != nullptr ? scrolling->columnOf(m_focusedView) : -1;
-        const bool reconcile = centerFocusedChanged || strutsChanged || directionChanged;
+        const bool reconcile = centerFocusedChanged || underfullStripChanged || strutsChanged || directionChanged;
         if (reconcile && focusedColumn >= 0) {
           scrolling->reconcileFocusedColumn(focusedColumn, scrollViewportExtent());
         } else if (reconcile) {

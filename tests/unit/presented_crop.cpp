@@ -36,13 +36,35 @@ UMBRIEL_TEST(cropSelectsTheWholeBufferWhenNothingIsHidden) {
   CHECK_EQ(static_cast<int>(src.height), 900);
 }
 
-UMBRIEL_TEST(cropScalesTheSourceByThePresentedShrink) {
-  // Animating down to half size: each presented pixel covers two buffer pixels,
-  // so a full-width visible box still selects the full-width source.
+UMBRIEL_TEST(cropShrinkFollowsSamplingMode) {
   const wlr_fbox base{0, 0, 1200, 900};
   const wlr_box geometry{0, 0, 1200, 900};
   const wlr_box content{0, 0, 600, 450};
   const wlr_box clip{0, 0, 600, 450};
+
+  // Default Fit scales the whole buffer into the smaller box (animations).
+  const wlr_fbox fit = umbriel::croppedSourceBox(base, geometry, content, clip, 1200, 900);
+  CHECK_EQ(static_cast<int>(fit.x), 0);
+  CHECK_EQ(static_cast<int>(fit.y), 0);
+  CHECK_EQ(static_cast<int>(fit.width), 1200);
+  CHECK_EQ(static_cast<int>(fit.height), 900);
+
+  // OneToOne samples the top-left viewport at 1:1 (pointer drag).
+  const wlr_fbox oneToOne =
+      umbriel::croppedSourceBox(base, geometry, content, clip, 1200, 900, umbriel::ShrinkSampling::OneToOne);
+  CHECK_EQ(static_cast<int>(oneToOne.x), 0);
+  CHECK_EQ(static_cast<int>(oneToOne.y), 0);
+  CHECK_EQ(static_cast<int>(oneToOne.width), 600);
+  CHECK_EQ(static_cast<int>(oneToOne.height), 450);
+}
+
+UMBRIEL_TEST(cropScalesTheSourceWhenGrowingPastTheBuffer) {
+  // Growing has no other way to fill the box, so each presented pixel covers half a
+  // buffer pixel.
+  const wlr_fbox base{0, 0, 1200, 900};
+  const wlr_box geometry{0, 0, 1200, 900};
+  const wlr_box content{0, 0, 2400, 1800};
+  const wlr_box clip{0, 0, 2400, 1800};
 
   const wlr_fbox src = umbriel::croppedSourceBox(base, geometry, content, clip, 1200, 900);
 
@@ -51,16 +73,19 @@ UMBRIEL_TEST(cropScalesTheSourceByThePresentedShrink) {
 }
 
 UMBRIEL_TEST(cropSelectsOnlyTheVisibleHalf) {
-  // Presented at half size with only the left half on this output.
   const wlr_fbox base{0, 0, 1200, 900};
   const wlr_box geometry{0, 0, 1200, 900};
   const wlr_box content{0, 0, 600, 450};
   const wlr_box clip{0, 0, 300, 450};
 
-  const wlr_fbox src = umbriel::croppedSourceBox(base, geometry, content, clip, 1200, 900);
+  const wlr_fbox fit = umbriel::croppedSourceBox(base, geometry, content, clip, 1200, 900);
+  CHECK_EQ(static_cast<int>(fit.x), 0);
+  CHECK_EQ(static_cast<int>(fit.width), 600);
 
-  CHECK_EQ(static_cast<int>(src.x), 0);
-  CHECK_EQ(static_cast<int>(src.width), 600);
+  const wlr_fbox oneToOne =
+      umbriel::croppedSourceBox(base, geometry, content, clip, 1200, 900, umbriel::ShrinkSampling::OneToOne);
+  CHECK_EQ(static_cast<int>(oneToOne.x), 0);
+  CHECK_EQ(static_cast<int>(oneToOne.width), 300);
 }
 
 UMBRIEL_TEST(cropHonoursTheSurfaceViewport) {

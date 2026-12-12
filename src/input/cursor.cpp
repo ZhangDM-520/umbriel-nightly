@@ -17,6 +17,7 @@
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/drop_target.h"
+#include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
@@ -854,15 +855,23 @@ namespace umbriel {
     }
     const auto* tiledResize = std::get_if<TiledResizeGrab>(&m_grab);
     Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
-    const bool restoreResizePresentation = std::holds_alternative<FloatingResizeGrab>(m_grab);
-    if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
-      view->finishFloatingResize();
+    const auto* floatingResize = std::get_if<FloatingResizeGrab>(&m_grab);
+    const bool restoreResizePresentation = floatingResize != nullptr;
+    if (floatingResize != nullptr && floatingResize->view != nullptr) {
+      flushResizeTarget();
+      floatingResize->view->finishFloatingResize();
+      floatingResize->view->endResizePhysics();
     }
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
     m_grabButton = 0;
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
+      // A pad action that ran during the drag skipped this window because the pointer carried it. The pad applies its
+      // own presentation again now that the pointer has let go, whichever way the action went.
+      if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+        scratchpad->refreshPresentation(*view);
+      }
       // A drag abandoned outside its drop path (session lock mid-drag, the
       // toplevel-drag detach endings) never runs finishFloatMove. Settle here
       // exactly like a drop: nothing else re-clamps where the drag parked the
@@ -925,6 +934,11 @@ namespace umbriel {
     const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
     if (grab != nullptr
         && (grab->workspace == nullptr
+            || grab->view == nullptr
+            || !grab->view->tiled()
+            || grab->view->workspace() != grab->workspace
+            || grab->view->scheduledFullscreen()
+            || grab->view->currentFullscreen()
             || grab->session == nullptr
             || grab->session->ownerLayout() != &grab->workspace->layout())) {
       resetMode();
@@ -1866,6 +1880,10 @@ namespace umbriel {
         || grab->workspace->group() == nullptr
         || grab->workspace->group()->output() == nullptr
         || grab->view == nullptr
+        || !grab->view->tiled()
+        || grab->view->workspace() != grab->workspace
+        || grab->view->scheduledFullscreen()
+        || grab->view->currentFullscreen()
         || grab->session == nullptr) {
       resetMode();
       return;

@@ -179,6 +179,8 @@ namespace umbriel {
     Output* currentOutput() const;
     // Effective optional window-rule override used by tearing diagnostics.
     std::optional<bool> tearingRuleOverride();
+    // A window rule takes precedence over the output's fullscreen policy and content-type exemptions.
+    bool supersampled(bool supersampleFullscreen);
     bool confinePointer();
     double touchpadScrollFactor();
     bool allowsShortcutsInhibit();
@@ -253,7 +255,10 @@ namespace umbriel {
     // Border widths and corner_radius after this window's rule overrides; overview cards draw with the same ones.
     void setXdgDecorationPreference(std::optional<bool> serverSide);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
+    // External space reserved above client content. Overlay bars reserve none.
     int titleBarHeight() const;
+    int titleBarVisualHeight() const;
+    bool titleBarIsOverlay() const { return m_titleBarIsOverlay; }
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
@@ -293,6 +298,8 @@ namespace umbriel {
     // activation chrome the focus manager drives from outside.
     // While the workspace defers focus chrome, a layout member records `focused` instead of drawing it.
     void setBorderFocused(bool focused);
+    // The focus the ring is currently drawn with, which a hidden window keeps until the next focus change.
+    bool borderFocused() const { return m_borderFocusedState; }
     // Draw the focus a deferred setBorderFocused recorded, if any.
     void applyDeferredBorderFocus();
     // Jump focus appearance and unfocused dim to their targets. For views revealed after focus changed while
@@ -475,7 +482,7 @@ namespace umbriel {
     // region placement does. False when the window cannot hold a placement.
     bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin = std::nullopt);
     void clearRegion(bool animate = true);
-    void clearRegionState();
+    void clearRegionState(bool keepResizeGrab = false);
     void refitFloatingRegion();
     // The usable area an opening window is sized against: the target output's,
     // then its full layout box, then whatever sits under the cursor. A hotplug
@@ -513,6 +520,9 @@ namespace umbriel {
     void cancelPositionAnimation();
     void snapPosition(int x, int y);
     void animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve);
+    // Fade a window in as it leaves a scratchpad for its workspace: the second half of the fade that removed it. Bound
+    // to the scratchpad event even though its pad membership is already gone.
+    void beginScratchpadRestoreFade(int durationMs, const AnimationCurve& curve);
     const ViewPresentation& presentation() const { return m_presentation; }
     // Size/position to the full output and drop tile clips (exclusive zones do not apply).
     void applyFullscreenLayout(bool animate = false);
@@ -638,6 +648,8 @@ namespace umbriel {
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandFrameExtentsChanged(wl_listener* listener, void* data);
+    void handleXwaylandFrameExtentsChanged();
     static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
@@ -757,6 +769,9 @@ namespace umbriel {
     bool fullscreenOpaque() const;
     // The lifecycle fade runs through a whole-window shader, so buffers and borders stay opaque under it.
     bool fadeComposited() const;
+    // The event the fade binds and eases with: the pad's while the view belongs to one, the lifecycle's otherwise, or
+    // the one a scratchpad restore set for the fade it is running.
+    AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
@@ -768,6 +783,9 @@ namespace umbriel {
     // stays under it at the same box and keeps drawing its own shadow, so the copy takes none.
     [[nodiscard]] CloseSnapshotId captureHeldSnapshot();
     void applyPresentedSize();
+    // A commit under a pointer resize replaces the client's buffer, which resets the crop; re-derive it against the
+    // box the grab owns instead of re-running the whole presentation.
+    void reapplyGrabbedCrop();
     // Refresh presentation through whichever owner currently holds the view.
     // Scratchpads are detached from workspaces but still need animated crop
     // and chrome updates.
@@ -851,9 +869,6 @@ namespace umbriel {
     // itself. A move grab does not: it may retarget the size once, and the
     // presented size animates there like any other size change.
     bool sizeGrabTracksPointer() const;
-    // A pointer resize, and the final request it flushes on release until the client answers, shows the client's frame
-    // as drawn: never scaled, cropped 1:1 to a smaller tile, with the opposite edges of a float held in place.
-    bool presentsCommittedSize() const;
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
     void enterDragPresentation(bool preservePendingSize = false);
@@ -863,6 +878,7 @@ namespace umbriel {
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
     // drawn); the drag then makes none of the calls below.
     [[nodiscard]] bool beginDragPhysics(double localX, double localY);
+    void beginResizePhysics(uint32_t edges);
     // The grabbed point moved within the frame (a retarget resized the window under the pointer).
     void setDragPhysicsGrab(double localX, double localY);
     void moveDragPhysics(double dx, double dy);
@@ -880,12 +896,23 @@ namespace umbriel {
     void flushReleaseRehome();
     // True while another view rests under the drag tree.
     bool dragTreeOccupied() const;
+    void endResizePhysics();
+    DragPhysics::Tuning dragTuning() const;
+    bool dragPhysicsEnabled() const;
+    void resetDragPhysics();
+    void wakeDragPhysics(bool wasActive);
+    void cancelResizeGrab();
+    void clearPointerResizeSettling();
     // Refits the sheet to the content tree's drawn bounds when they changed, or when the grab moved.
     void fitDragPhysics(bool grabMoved);
+    // Refits an active resize sheet and feeds the committed size change since the previous step.
+    void stepResizePhysics();
     struct DragFit {
       wlr_box bounds;
       std::array<float, 2> grab;
     };
+    // The content tree's drawn bounds; empty when the tree draws nothing.
+    std::optional<wlr_box> dragPhysicsBounds() const;
     // The content tree's drawn bounds and the grab as fractions of them; empty when the tree draws nothing.
     std::optional<DragFit> dragPhysicsFit() const;
     // The drag slot's expand: the sheet's displacement bound plus a filtering margin.
@@ -905,10 +932,16 @@ namespace umbriel {
     // popups included). Scale-aware clients size and map pointer coordinates by this, so it must follow the view across
     // outputs and track scale changes.
     void notifyOutputScale();
+    // Re-send only the scale hints, after something supersampled() reads changed (fullscreen, content type, rules).
+    // The notifies dedup, so an unchanged answer costs nothing.
+    void refreshScaleHints();
     // Keep floats visually at the last requested size while client geometry lags.
     void syncFloatingSurfaceClip();
     void beginFloatingResize(uint32_t edges);
-    void resizeFloating(int width, int height);
+    // A pointer resize asks the client for the new size on the motion event, so client latency is unchanged, and
+    // applies the box to the scene from the frame path: the layout pipeline is what a drag cannot afford per event.
+    void requestFloatingResize(const wlr_box& box);
+    void applyFloatingResize(const wlr_box& box);
     void finishFloatingResize();
     void sendFloatingSize(int width, int height);
     void commitFloatingSize();
@@ -1148,12 +1181,15 @@ namespace umbriel {
     std::optional<bool> m_xdgDecorationPreference;
     std::optional<bool> m_legacyDecorationPreference;
     std::optional<TitleBarMode> m_titleBarMode;
+    bool m_titleBarIsOverlay = false;
     bool wantsTitleBar(TitleBarMode mode) const;
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
     Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
     Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
+    // A window rule's title_bar_color_source, which replaces [appearance.title_bar] color_source.
+    std::optional<TitleBarColorSource> m_titleBarColorSource;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
     void syncTitleBarStyle();
@@ -1183,6 +1219,11 @@ namespace umbriel {
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
+    // Non-zero while an interactive floating resize feeds committed size steps to the sheet.
+    DragPhysics::ResizeAxes m_dragResizeAxes{};
+    enum class DragPhysicsMode : uint8_t { None, Drag, Resize };
+    // Originating mode of the current sheet; held until the sheet settles or resets.
+    DragPhysicsMode m_dragPhysicsMode = DragPhysicsMode::None;
     bool m_dragSlotBound = false;            // the content tree carries the drag slot
     bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
     bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
@@ -1233,6 +1274,7 @@ namespace umbriel {
     std::string m_launchScratchpad;
     bool m_launchFloating = false;
     std::optional<std::string> m_launchToken;
+    std::string m_inheritedActivationToken;
     std::string m_launchWorkspaceId;
     wl_event_source* m_launchPlacementTimer = nullptr;
     // The raw pre-map set_parent request. wlroots discards an unmapped target,
@@ -1317,6 +1359,8 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // True while a scratchpad restore fade runs, so the fade keeps the scratchpad event after membership is cleared.
+    bool m_scratchpadRestoreFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
@@ -1334,6 +1378,7 @@ namespace umbriel {
     bool m_clientBlurRequested = false;
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
+    std::optional<bool> m_appliedSupersampleRule;
     float m_dragOpacity = 1.0F;
     bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
@@ -1375,6 +1420,7 @@ namespace umbriel {
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xFrameExtentsChanged{};
     wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);

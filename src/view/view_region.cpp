@@ -23,8 +23,9 @@ namespace umbriel {
                                             : resolveGlobalLayout(config());
     const wlr_box tile = windowRegionBox(floatingMarginArea(usable, &resolved), region, resolved.totalGap);
     // Region placement leaves maximize-to-edges, which makes the title bar visible again.
-    const int bar =
-        wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode)) ? m_titleBarStyle.height : 0;
+    const int bar = !titleBarIsOverlay() && wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode))
+        ? m_titleBarStyle.height
+        : 0;
     if (tile.width <= 0 || tile.height <= bar) {
       return std::nullopt;
     }
@@ -68,6 +69,7 @@ namespace umbriel {
         && height == box->height) {
       return true;
     }
+    cancelResizeGrab();
     if (!m_region) {
       m_regionRestoreBox = m_hasMaximizeRestoreBox
           ? m_maximizeRestoreBox
@@ -89,7 +91,10 @@ namespace umbriel {
     return true;
   }
 
-  void View::clearRegionState() {
+  void View::clearRegionState(bool keepResizeGrab) {
+    if (!keepResizeGrab) {
+      cancelResizeGrab();
+    }
     if (m_region) {
       m_server->scheduleIpcWindowsEvent();
     }
@@ -128,7 +133,7 @@ namespace umbriel {
       clearRegionState();
       return;
     }
-    if (!canUseRegionGeometry() || scheduledMaximized() || m_server->cursor()->isDraggingView(this)) {
+    if (!canUseRegionGeometry() || scheduledMaximized() || sizeGrabActive()) {
       return;
     }
     const auto box = floatingRegionBox(*m_region, floatingUsableArea());

@@ -48,7 +48,12 @@ EOF
       exit 1
     fi
     if ((radius == 50)); then
-      for point in '174 95' '174 110' '643 95'; do
+      # A wider L4 contour needs a larger radius to probe beyond the mask below the title-bar seam.
+      sed -i 's/^corner_radius = 50$/corner_radius = 80/' "$UMBRIEL_CONFIG"
+      "$UMBRIEL" msg config-reload > /dev/null
+      "$UMBRIEL" settle > /dev/null
+      grim -o HEADLESS-1 "$image"
+      for point in '174 95' '174 110' '652 95'; do
         read -r x y <<< "$point"
         read -r px py < <(awk -v x="$x" -v y="$y" -v s="$scale" 'BEGIN { printf "%.0f %.0f\n", x*s, y*s }')
         read -r red green blue < <("$UMBRIEL_PIXEL_PROBE" "$image" pixel "$px" "$py")
@@ -62,7 +67,7 @@ EOF
     read -r red green blue < <("$UMBRIEL_PIXEL_PROBE" "$image" pixel "$px" "$py")
     ((red > 240 && green < 12 && blue > 240))
   done
-  sed -i 's/^corner_radius = 50$/corner_radius = 0/' "$UMBRIEL_CONFIG"
+  sed -i 's/^corner_radius = 80$/corner_radius = 0/' "$UMBRIEL_CONFIG"
   sed -i '/^\[output\."HEADLESS-1"\]$/ { N; d; }' "$UMBRIEL_CONFIG"
 done
 sed -i '/^button_corner_radius = 3$/d' "$UMBRIEL_CONFIG"
