@@ -41,6 +41,7 @@ namespace umbriel {
     void noteLaunchViewUnmap(View& view);
     void noteLaunchViewDestroy(View& view);
     void forgetScratchpad(std::string_view name);
+    bool registerLaunchProcess(const std::string& tokenName, int socket);
     // A launch the IPC client started for itself ends its placement claim.
     void completeIpcLaunch(std::string_view tokenName, pid_t pid);
 
