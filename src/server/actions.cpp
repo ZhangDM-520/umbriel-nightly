@@ -44,6 +44,148 @@ namespace umbriel {
     template <wlr_direction D> bool actionColumnMoveToOutput(Server& server, const Keybind& bind, std::string* error);
     void finishWorkspaceTransfer(Server& server, View& focused);
 
+    // The window the pointer is carrying, or null. A press that has not crossed the drag threshold is not carried.
+    View* carriedView(Server& server) {
+      const Cursor* cursor = server.cursor();
+      View* view = cursor != nullptr ? cursor->grabbedView() : nullptr;
+      return view != nullptr && cursor->isDraggingView(view) ? view : nullptr;
+    }
+
+    // Whether the pointer is carrying `view`. A carried window belongs to the drag: it is outside every pad and out of
+    // reach of the layout until the button is released.
+    bool carried(Server& server, const View* view) { return view != nullptr && carriedView(server) == view; }
+
+    bool isScratchpadTransferAction(KeybindAction action) {
+      return action == KeybindAction::WindowMoveToScratchpad
+          || action == KeybindAction::WindowRestoreFromScratchpad
+          || action == KeybindAction::WindowToggleScratchpad;
+    }
+
+    // Actions that transfer a window or column across workspaces, outputs, or scratchpads. Refused for any carried
+    // window, not only scratchpad members.
+    bool isTransferAction(KeybindAction action) {
+      switch (action) {
+      case KeybindAction::ColumnMoveToWorkspace:
+      case KeybindAction::ColumnMoveToWorkspaceNext:
+      case KeybindAction::ColumnMoveToWorkspacePrevious:
+      case KeybindAction::WindowMoveOrOutputLeft:
+      case KeybindAction::WindowMoveOrOutputRight:
+      case KeybindAction::WindowMoveOrWorkspaceUp:
+      case KeybindAction::WindowMoveOrWorkspaceDown:
+      case KeybindAction::WindowMoveOrOutputUp:
+      case KeybindAction::WindowMoveOrOutputDown:
+      case KeybindAction::WindowMoveToWorkspace:
+      case KeybindAction::WindowMoveToWorkspaceSilent:
+      case KeybindAction::WindowMoveToWorkspaceNext:
+      case KeybindAction::WindowMoveToWorkspaceSilentNext:
+      case KeybindAction::WindowMoveToWorkspacePrevious:
+      case KeybindAction::WindowMoveToWorkspaceSilentPrevious:
+      case KeybindAction::WindowMoveToOutputLeft:
+      case KeybindAction::WindowMoveToOutputRight:
+      case KeybindAction::WindowMoveToOutputUp:
+      case KeybindAction::WindowMoveToOutputDown:
+      case KeybindAction::ColumnMoveToOutputLeft:
+      case KeybindAction::ColumnMoveToOutputRight:
+      case KeybindAction::ColumnMoveToOutputUp:
+      case KeybindAction::ColumnMoveToOutputDown:
+      case KeybindAction::WindowMoveToScratchpad:
+      case KeybindAction::WindowRestoreFromScratchpad:
+      case KeybindAction::WindowToggleScratchpad:
+        return true;
+      default:
+        return false;
+      }
+    }
+
+    // Actions that change a window's place, size, tabs or fullscreen state. On a scratchpad the layout owns them, so a
+    // carried member must refuse them the way it refuses a workspace move.
+    bool movesWindow(KeybindAction action) {
+      switch (action) {
+      case KeybindAction::ColumnMoveLeft:
+      case KeybindAction::ColumnMoveRight:
+      case KeybindAction::ColumnMoveToWorkspace:
+      case KeybindAction::ColumnMoveToWorkspaceNext:
+      case KeybindAction::ColumnMoveToWorkspacePrevious:
+      case KeybindAction::ColumnMoveToFirst:
+      case KeybindAction::ColumnMoveToLast:
+      case KeybindAction::ColumnMoveTabNext:
+      case KeybindAction::ColumnMoveTabPrevious:
+      case KeybindAction::ColumnToggleTabbed:
+      case KeybindAction::ColumnSetDisplay:
+      case KeybindAction::WindowMoveOrOutputLeft:
+      case KeybindAction::WindowMoveOrOutputRight:
+      case KeybindAction::WindowMoveUp:
+      case KeybindAction::WindowMoveDown:
+      case KeybindAction::WindowMoveLeft:
+      case KeybindAction::WindowMoveRight:
+      case KeybindAction::WindowMoveOrWorkspaceUp:
+      case KeybindAction::WindowMoveOrWorkspaceDown:
+      case KeybindAction::WindowMoveOrOutputUp:
+      case KeybindAction::WindowMoveOrOutputDown:
+      case KeybindAction::WindowConsumeLeft:
+      case KeybindAction::WindowConsumeOrExpelLeft:
+      case KeybindAction::WindowConsumeRight:
+      case KeybindAction::WindowConsumeOrExpelRight:
+      case KeybindAction::WindowConsumeFromLeft:
+      case KeybindAction::WindowConsumeFromRight:
+      case KeybindAction::WindowCyclePrimaryExtent:
+      case KeybindAction::WindowCyclePrimaryExtentBack:
+      case KeybindAction::WindowSetPrimaryExtent:
+      case KeybindAction::WindowModifyPrimaryExtent:
+      case KeybindAction::WindowSetSecondaryExtent:
+      case KeybindAction::WindowModifySecondaryExtent:
+      case KeybindAction::WindowModifyWidthLeft:
+      case KeybindAction::WindowModifyWidthRight:
+      case KeybindAction::WindowModifyHeightUp:
+      case KeybindAction::WindowModifyHeightDown:
+      case KeybindAction::WindowCycleSecondaryExtent:
+      case KeybindAction::WindowCycleSecondaryExtentBack:
+      case KeybindAction::ToggleMaximize:
+      case KeybindAction::ToggleMaximizeToEdges:
+      case KeybindAction::ToggleFullscreen:
+      case KeybindAction::ToggleFloating:
+      case KeybindAction::TogglePinned:
+      case KeybindAction::WindowMoveToWorkspace:
+      case KeybindAction::WindowMoveToWorkspaceSilent:
+      case KeybindAction::WindowMoveToWorkspaceSilentNext:
+      case KeybindAction::WindowMoveToWorkspaceSilentPrevious:
+      case KeybindAction::WindowMoveToWorkspaceNext:
+      case KeybindAction::WindowMoveToWorkspacePrevious:
+      case KeybindAction::WindowMoveToOutputLeft:
+      case KeybindAction::WindowMoveToOutputRight:
+      case KeybindAction::WindowMoveToOutputUp:
+      case KeybindAction::WindowMoveToOutputDown:
+      case KeybindAction::WindowMoveToOutputNext:
+      case KeybindAction::WindowMoveToOutputPrevious:
+      case KeybindAction::ColumnMoveToOutputLeft:
+      case KeybindAction::ColumnMoveToOutputRight:
+      case KeybindAction::ColumnMoveToOutputUp:
+      case KeybindAction::ColumnMoveToOutputDown:
+      case KeybindAction::WindowSwapNext:
+      case KeybindAction::WindowSwapPrevious:
+      case KeybindAction::WindowSwapLeft:
+      case KeybindAction::WindowSwapRight:
+      case KeybindAction::WindowSwapUp:
+      case KeybindAction::WindowSwapDown:
+      case KeybindAction::WindowCenter:
+      case KeybindAction::ColumnCenter:
+      case KeybindAction::WindowMoveTo:
+      case KeybindAction::WindowMoveBy:
+      case KeybindAction::LayoutMasterCountIncrease:
+      case KeybindAction::LayoutMasterCountDecrease:
+      case KeybindAction::WorkspaceSetLayout:
+      case KeybindAction::WindowMoveToScratchpad:
+      case KeybindAction::WindowRestoreFromScratchpad:
+      case KeybindAction::WindowToggleScratchpad:
+      case KeybindAction::WindowSetRegion:
+      case KeybindAction::WindowClearRegion:
+      case KeybindAction::LayoutToggleSplit:
+        return true;
+      default:
+        return false;
+      }
+    }
+
     std::optional<std::string_view> scratchpadName(Server& server, const Keybind& bind, std::string* error) {
       const auto* arg = payloadIf<ScratchpadArg>(bind);
       ScratchpadManager* manager = server.scratchpadManager();
@@ -233,6 +375,9 @@ namespace umbriel {
   } // namespace
 
   void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow) {
+    if (carried(server, &view)) {
+      return;
+    }
     Workspace* source = view.workspace();
     const bool workspaceChanged = source != &target;
     ScratchpadManager* scratchpad = server.scratchpadManager();
@@ -2670,6 +2815,38 @@ namespace umbriel {
     static_assert(everyActionHasHandler());
 
   } // namespace
+
+  bool actionMovesCarriedWindow(Server& server, const Keybind& bind) {
+    View* dragged = carriedView(server);
+    if (dragged == nullptr) {
+      return false;
+    }
+    const bool transfer = isTransferAction(bind.action);
+    if (!transfer && !movesWindow(bind.action)) {
+      return false;
+    }
+    ScratchpadManager* scratchpad = server.scratchpadManager();
+    if (!transfer && (scratchpad == nullptr || !scratchpad->contains(dragged))) {
+      return false;
+    }
+    if (isScratchpadTransferAction(bind.action) && scratchpad != nullptr) {
+      if (const auto name = scratchpadName(server, bind, nullptr)) {
+        View* focused = scratchpad->focused(*name);
+        if (focused != nullptr && focused != dragged) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (const std::string_view id = windowIdArg(bind); !id.empty()) {
+      const auto target = placementTarget(server, id);
+      return target.has_value() && target.value() == dragged;
+    }
+    if (View* focused = focusedWindow(server); focused != nullptr && focused->placementRoot() != dragged) {
+      return false;
+    }
+    return true;
+  }
 
   ActionHandlerFn actionHandlerFor(KeybindAction action) {
     const auto index = static_cast<size_t>(action);
