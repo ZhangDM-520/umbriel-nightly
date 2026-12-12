@@ -85,6 +85,8 @@ namespace umbriel {
     wlr_scene_rect* m_close = nullptr;
     wlr_scene_rect* m_maximize = nullptr;
     wlr_scene_rect* m_minimize = nullptr;
+    wlr_scene_rect* m_dragPillHit = nullptr;
+    wlr_scene_rect* m_dragPill = nullptr;
     std::array<wlr_scene_buffer*, kTitleBarButtonCount> m_icons{};
     // Keep a consumer lock for snapshots and renderer recovery after the scene uploads an icon's texture.
     std::array<wlr_buffer*, kTitleBarButtonCount> m_iconBuffers{};

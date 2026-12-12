@@ -34,7 +34,7 @@ title_bar_is_overlay = true
 
 `title_bar_is_overlay` defaults to `false` and controls placement; `title_bar` controls whether the bar is visible. Rules and config reloads update open windows.
 
-Only the overlay buttons intercept pointer input and consume their clicks. Everything outside the button boxes passes directly to the application beneath the overlay, and modifier-based window moves retain their usual behavior.
+Only the overlay buttons and a centered drag pill at the top of the bar intercept pointer input. Dragging the pill moves the window and double-clicking it toggles maximize, just like an external title bar; the pill hides automatically on narrow windows where it would meet the buttons. Everything outside the buttons and pill passes directly to the application beneath the overlay, and modifier-based window moves retain their usual behavior.
 
 ## Settings
 

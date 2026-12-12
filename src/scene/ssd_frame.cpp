@@ -36,6 +36,10 @@ namespace umbriel {
     m_close = wlr_scene_rect_create(m_tree, 1, 1, clear);
     m_maximize = wlr_scene_rect_create(m_tree, 1, 1, clear);
     m_minimize = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    m_dragPillHit = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    m_dragPill = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    wlr_scene_node_set_enabled(&m_dragPillHit->node, false);
+    wlr_scene_node_set_enabled(&m_dragPill->node, false);
     for (auto*& grip : m_grips) {
       grip = wlr_scene_rect_create(m_gripTree, 1, 1, clear);
     }
@@ -343,6 +347,11 @@ namespace umbriel {
         m_minimize, colors.minimize, colors.minimizeGlyph, colors.minimizeGlyphHover, SsdFramePart::Minimize, true,
         TitleBarButton::Minimize
     );
+    if (m_dragPill->node.enabled) {
+      const float pillAlpha = m_alpha * (m_hovered == SsdFramePart::TitleBar ? 0.85F : 0.40F);
+      premultiplied(color, m_focused ? colors.text : colors.textUnfocused, pillAlpha);
+      wlr_scene_rect_set_color(m_dragPill, color);
+    }
     if (m_label != nullptr) {
       wlr_scene_buffer_set_opacity(m_label, m_alpha);
     }
@@ -424,6 +433,26 @@ namespace umbriel {
     drawButton(m_close, parts.button(TitleBarButton::Close));
     drawButton(m_maximize, parts.button(TitleBarButton::Maximize));
     drawButton(m_minimize, parts.button(TitleBarButton::Minimize));
+    const auto pill = g.titleBarIsOverlay ? titleBarOverlayDragPill(parts, g.contentWidth, h) : std::nullopt;
+    if (pill) {
+      wlr_box hit = pill->hit;
+      hit.y += top;
+      hit.height = std::min(hit.height, g.contentHeight);
+      place(m_dragPillHit, hit);
+      wlr_scene_rect_set_clipped_region(m_dragPillHit, frameClip(m_dragPillHit->node.x, m_dragPillHit->node.y));
+      wlr_scene_node_set_enabled(&m_dragPillHit->node, true);
+
+      wlr_box visual = pill->visual;
+      visual.y += top;
+      place(m_dragPill, visual);
+      m_dragPill->accepts_input = false;
+      wlr_scene_rect_set_corner_radius(m_dragPill, std::max(1, zoomed(visual.height) / 2));
+      wlr_scene_rect_set_clipped_region(m_dragPill, frameClip(m_dragPill->node.x, m_dragPill->node.y));
+      wlr_scene_node_set_enabled(&m_dragPill->node, true);
+    } else {
+      wlr_scene_node_set_enabled(&m_dragPillHit->node, false);
+      wlr_scene_node_set_enabled(&m_dragPill->node, false);
+    }
     const auto& colors = m_colors;
     TabLabelRequest request{
         .text = m_title,
@@ -506,7 +535,7 @@ namespace umbriel {
         wlr_scene_node_set_position(&copy->node, m_blur->node.x, m_blur->node.y);
       }
     }
-    for (const auto* source : {m_background, m_close, m_maximize, m_minimize}) {
+    for (const auto* source : {m_background, m_close, m_maximize, m_minimize, m_dragPill}) {
       if (!source->node.enabled) {
         continue;
       }
