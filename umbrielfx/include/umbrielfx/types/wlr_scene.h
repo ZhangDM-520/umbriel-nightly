@@ -139,6 +139,11 @@ struct wlr_scene_tree {
   struct wl_list children; // wlr_scene_node.link
 };
 
+struct wlr_scene_surface_scale {
+  double hint;
+  bool supersampled; // Explicit render scale above the logical output scale.
+};
+
 /** The root scene-graph node. */
 struct wlr_scene {
   struct wlr_scene_tree tree;
@@ -177,7 +182,9 @@ struct wlr_scene {
     pixman_region32_t batch_damage;
     // May be NULL: the scale clients should render at for a surface presented
     // on a given output (its render scale, which may depend on the surface).
-    double (*preferred_scale_provider)(struct wlr_output* output, struct wlr_surface* surface, void* data);
+    struct wlr_scene_surface_scale (*preferred_scale_provider)(
+        struct wlr_output* output, struct wlr_surface* surface, void* data
+    );
     void* preferred_scale_provider_data;
   } WLR_PRIVATE;
 };
@@ -645,12 +652,13 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 /**
  * Overrides the preferred client scale derived when a surface's outputs
  * change. `get` answers with the scale clients should render at for the given
- * output; answers of 0 or below exclude that output from the derivation. A
+ * output; non-positive hints exclude that output from the derivation. A
  * scene without a provider is a render-only mirror: it keeps output membership
  * for frame pacing but publishes no scale hints to its surfaces' clients.
  */
 void wlr_scene_set_preferred_scale_provider(
-    struct wlr_scene* scene, double (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
     void* data
 );
 

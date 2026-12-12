@@ -27,7 +27,7 @@ void wlr_scene_notify_surface_scale(
   struct wlr_surface_output* surface_output;
   wl_list_for_each(surface_output, &surface->current_outputs, link) {
     const double outputScale =
-        scene->preferred_scale_provider(surface_output->output, surface, scene->preferred_scale_provider_data);
+        scene->preferred_scale_provider(surface_output->output, surface, scene->preferred_scale_provider_data).hint;
     // A provider answer of 0 or below excludes the output: a capture mirror's
     // synthetic output shares the surface but must not drive its hints. A
     // render scale below 1 is legal and must survive the max.
@@ -36,7 +36,7 @@ void wlr_scene_notify_surface_scale(
     }
   }
   if (scale <= 0 && fallback_output != NULL) {
-    scale = scene->preferred_scale_provider(fallback_output, surface, scene->preferred_scale_provider_data);
+    scale = scene->preferred_scale_provider(fallback_output, surface, scene->preferred_scale_provider_data).hint;
   }
   scale = scale > 0 ? scale : 1;
   wlr_fractional_scale_v1_notify_scale(surface, scale);
