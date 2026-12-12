@@ -276,6 +276,7 @@ namespace umbriel {
                {"forced", TitleBarMode::Forced},
                {"off", TitleBarMode::Off}}
           ),
+          boolean("title_bar_is_overlay", &W::titleBarIsOverlay),
           registry::custom<W>(
               "title_bar_buttons", registry::KeyDescription("string_array").withValues(titleBarButtonNames()),
               [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
