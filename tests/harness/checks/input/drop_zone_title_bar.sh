@@ -46,7 +46,8 @@ check_frame() {
   content=$("$UMBRIEL_PIXEL_PROBE" "$image" bbox 'r < 0.1 && (g > 0.4 || b > 0.4)')
   read -r bx by bw bh <<<"$bar"
   read -r cx cy cw ch <<<"$content"
-  [[ $bw == 480 && $bh == 28 && $cw == 480 && $ch == 300 && $bx == "$cx" && $((by + bh)) == "$cy" ]] || {
+  [[ $bw == "$cw" && $bh == 28 && $bx == "$cx" && $((by + bh)) == "$cy" ]] &&
+    { [[ ${2:-settled} == in-flight ]] || [[ $cw == 480 && $ch == 300 ]]; } || {
     echo "$1: restored frame and content disagree: bar=$bar content=$content"
     return 1
   }
@@ -66,6 +67,9 @@ for state in placed maximized; do
     # Pause only this isolated client. The first screenshot observes presentation before the restore configure is acked.
     kill -STOP "$client"
     pointer_hold 1280 720 move 200 22 press 272 move 600 240 -- move 620 250 mark committed hold release 272
+    check_frame "$state-$phase-in-flight" in-flight
+    # Settle the two-second restore while the client is still stopped, before its configure can be acknowledged.
+    "$UMBRIEL" clock-advance 2000 >/dev/null
     check_frame "$state-$phase-pending"
     if [[ $phase == released ]]; then
       pointer_step committed
