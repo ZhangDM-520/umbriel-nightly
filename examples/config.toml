@@ -82,6 +82,13 @@ files = []
 # Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
+# [appearance.drag_pill]
+# enabled = false
+# gap = 12
+# length = 52
+# thickness = 6
+# sensitivity = 1.0
+
 [appearance.blur]
 radius = 3
 

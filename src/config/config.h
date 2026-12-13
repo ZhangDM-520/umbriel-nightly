@@ -1038,6 +1038,14 @@ namespace umbriel {
         TabOverflow overflow = TabOverflow::Scroll;
         bool operator==(const TabBar&) const = default;
       } tabBar;
+      struct DragPill {
+        bool enabled = false;
+        int gap = 12;
+        int length = 52;
+        int thickness = 6;
+        double sensitivity = 1.0;
+        bool operator==(const DragPill&) const = default;
+      } dragPill;
       bool preferNoCsd = true;
 
       int totalBorderWidth() const { return borderWidth + outerBorderWidth; }

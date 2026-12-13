@@ -190,6 +190,13 @@ namespace umbriel {
               }
           ),
       };
+      static const registry::Fields<A::DragPill> dragPill{
+          boolean("enabled", &A::DragPill::enabled),
+          integer("gap", 0, 128, &A::DragPill::gap),
+          integer("length", 12, 240, &A::DragPill::length),
+          integer("thickness", 2, 32, &A::DragPill::thickness),
+          real("sensitivity", 0.25, 5.0, &A::DragPill::sensitivity),
+      };
       static const registry::Fields<A> fields{
           integer("border_width", 0, 100, &A::borderWidth),
           integer("outer_border_width", 0, 100, &A::outerBorderWidth),
@@ -198,6 +205,7 @@ namespace umbriel {
           boolean("prefer_no_csd", &A::preferNoCsd),
           boolean("opaque_fullscreen", &A::opaqueFullscreen),
           registry::table("blur", &A::blur, blur),
+          registry::table("drag_pill", &A::dragPill, dragPill),
           registry::table("shadow", &A::shadow, shadow),
           registry::table("tab_bar", &A::tabBar, tabBar),
           registry::table("title_bar", &A::titleBar, titleBar),

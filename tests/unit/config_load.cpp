@@ -6340,4 +6340,34 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
   std::filesystem::remove_all(dir);
 }
 
+UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
+  ConfigStore& store = umbriel::configStore();
+  const umbriel::Config defaults{};
+  CHECK(!defaults.appearance.dragPill.enabled);
+  CHECK(defaults.appearance.dragPill.gap == 12);
+  CHECK(defaults.appearance.dragPill.length == 52);
+  CHECK(defaults.appearance.dragPill.thickness == 6);
+  CHECK(defaults.appearance.dragPill.sensitivity == 1.0);
+  const auto path = std::filesystem::temp_directory_path() / "umbriel_drag_pill_config.toml";
+  {
+    std::ofstream out(path);
+    out << "[appearance.drag_pill]\n"
+           "enabled = true\n"
+           "gap = 18\n"
+           "length = 64\n"
+           "thickness = 8\n"
+           "sensitivity = 0.75\n";
+  }
+  store.setRootPath(path, true);
+  const auto reloaded = store.reload();
+  CHECK(reloaded.success);
+  const auto& parsed = store.config().appearance.dragPill;
+  CHECK(parsed.enabled);
+  CHECK(parsed.gap == 18);
+  CHECK(parsed.length == 64);
+  CHECK(parsed.thickness == 8);
+  CHECK(parsed.sensitivity == 0.75);
+  std::filesystem::remove(path);
+}
+
 int main() { return RUN_TESTS(); }

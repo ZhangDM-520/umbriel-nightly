@@ -9,6 +9,7 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -355,6 +356,21 @@ namespace umbriel {
         || !isPassthrough()
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       return false;
+    }
+    if (button == BTN_LEFT && !modHeld) {
+      m_server->syncDragPill();
+      if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr && pill->hitTest(m_cursor->x, m_cursor->y)) {
+        if (View* target = pill->targetView()) {
+          clearPointerFocus();
+          m_server->focusView(target, FocusReason::PointerPress);
+          if (beginMove(target, button, true, true)) {
+            std::get<MoveGrab>(m_grab).carryTabGroup = true;
+            return true;
+          }
+          m_swallowedButtons.push_back(button);
+          return true;
+        }
+      }
     }
     const bool modGrab = modHeld && (button == BTN_LEFT || button == BTN_RIGHT);
     const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);

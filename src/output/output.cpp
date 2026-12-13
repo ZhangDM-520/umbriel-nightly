@@ -1297,7 +1297,10 @@ namespace umbriel {
 
     const RenderedStateCommitResult commitResult = commitRenderedState(
         frameState,
-        [&](wlr_output_state& pending) { return wlr_scene_output_build_state(m_sceneOutput, &pending, &sceneOptions); },
+        [&](wlr_output_state& pending) {
+          m_server->syncDragPill();
+          return wlr_scene_output_build_state(m_sceneOutput, &pending, &sceneOptions);
+        },
         [&](const wlr_output_state& pending) {
           SceneCommit observation(*this, pending);
           return wlr_output_commit_state(m_output, &pending);
@@ -2298,6 +2301,7 @@ namespace umbriel {
       m_workspaceGroup->refreshReveal();
     }
     updateFullscreenStack();
+    m_server->syncDragPill();
     // Refresh after arrangement and animation so stacking and output transfers are current.
     const auto dimsBehind = [](const auto& rule) { return rule.dimBehind.value_or(0.0) > 0.0; };
     if (std::ranges::any_of(config().windowRules, dimsBehind)) {

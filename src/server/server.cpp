@@ -23,6 +23,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/color.h"
+#include "scene/drag_pill.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "server/activation.h"
@@ -816,6 +817,10 @@ namespace umbriel {
     m_configWatcher.reset();
     m_ipc.reset();
     m_insertHint.reset();
+    if (m_dragPill != nullptr) {
+      unregisterAnimatable(m_dragPill.get());
+      m_dragPill.reset();
+    }
     // Each snapshot destroys its own scene tree.
     m_closeSnapshots.clear();
     m_overview.reset();
@@ -1344,6 +1349,31 @@ namespace umbriel {
   void Server::hideInsertHint() {
     if (m_insertHint != nullptr) {
       m_insertHint->hideImmediate();
+    }
+  }
+
+  DragPill& Server::dragPill() {
+    if (m_dragPill == nullptr) {
+      m_dragPill = std::make_unique<DragPill>(m_sceneRoots->tree(SceneRoot::Overlays));
+      registerAnimatable(m_dragPill.get());
+    }
+    return *m_dragPill;
+  }
+
+  void Server::syncDragPill() {
+    if (!config().appearance.dragPill.enabled && m_dragPill == nullptr) {
+      return;
+    }
+    const bool suppressed = sessionLocked()
+        || (m_overview != nullptr && m_overview->active())
+        || (m_cursor != nullptr && m_cursor->hasManualDrag());
+    View* focused =
+        (!suppressed && m_seat != nullptr) ? View::fromSurface(m_seat->wlr()->keyboard_state.focused_surface) : nullptr;
+    dragPill().sync(focused);
+    if (m_dragPill != nullptr && m_dragPill->hasActiveAnimations()) {
+      if (Output* out = focused != nullptr ? focused->currentOutput() : nullptr) {
+        out->scheduleFullFrame();
+      }
     }
   }
 

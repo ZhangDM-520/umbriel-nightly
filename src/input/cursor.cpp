@@ -12,6 +12,7 @@
 #include "output/output.h"
 #include "output/output_zoom.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -861,6 +862,9 @@ namespace umbriel {
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
     m_grabButton = 0;
+    if (DragPill* pill = m_server->dragPillOrNull()) {
+      pill->clearDrag();
+    }
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
       // A drag abandoned outside its drop path (session lock mid-drag, the
@@ -1415,6 +1419,9 @@ namespace umbriel {
       );
     }
 
+    if (DragPill* pill = m_server->dragPillOrNull()) {
+      pill->setHovered(pill->hitTest(m_cursor->x, m_cursor->y));
+    }
     const auto frameHit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
     View* frameView = frameHit ? frameHit->view : nullptr;
     if (m_ssdHoverView != frameView && m_ssdHoverView != nullptr && m_ssdHoverView->ssdFrame() != nullptr) {
