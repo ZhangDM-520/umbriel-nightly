@@ -1054,7 +1054,7 @@ namespace umbriel {
 
   void Overview::layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics) {
     WorkspaceGroup* group = state.output->workspaceGroup();
-    if (state.strip == nullptr || group == nullptr) {
+    if (state.strip == nullptr || state.stripMinis == nullptr || group == nullptr) {
       return;
     }
     const SpreadStrip strip = spreadStripLayout(state, metrics);
@@ -1077,10 +1077,13 @@ namespace umbriel {
         StripTile tile;
         tile.background = createWorkspaceBackground(state);
         if (tile.background.tree != nullptr) {
+          // Tiles live in the strip under the miniatures, so the whole strip stays below the wallpaper and cards.
+          wlr_scene_node_reparent(&tile.background.tree->node, state.strip);
+          wlr_scene_node_place_below(&tile.background.tree->node, &state.stripMinis->node);
           const float clear[4] = {};
           tile.frame = wlr_scene_rect_create(tile.background.tree, 1, 1, clear);
           if (tile.frame != nullptr) {
-            wlr_scene_node_lower_to_bottom(&tile.frame->node);
+            wlr_scene_node_place_below(&tile.frame->node, &tile.background.content->node);
           }
           // Created after the output's miniature tree, so the fill tints the windows too.
           tile.hint = wlr_scene_rect_create(state.strip, 1, 1, clear);
@@ -1120,7 +1123,7 @@ namespace umbriel {
       }
       const double z = static_cast<double>(tile.thumb.width) / metrics.outputBox.width;
       const int radius = static_cast<int>(std::lround(workspaceBackgroundRadius() * z));
-      layoutBackgroundRow(tile.background, metrics, tile.thumb, z, 0, 0, radius, true);
+      layoutBackgroundRow(tile.background, metrics, tile.thumb, z, 0, 0, radius, true, nullptr, z);
       for (const auto& mirror : tile.background.mirrors) {
         wlr_scene_buffer_set_opacity(mirror->buffer, static_cast<float>(alpha));
       }
@@ -1289,9 +1292,29 @@ namespace umbriel {
 
   void Overview::layoutBackgroundRow(
       const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
-      double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented
+      double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented, double shadowScale
   ) const {
     wlr_scene_node_set_enabled(&background.tree->node, true);
+    if (background.shadow != nullptr) {
+      const auto& style = config().appearance.shadow;
+      const auto& shadow = config().colors.shadow;
+      const auto scaled = [shadowScale](int value) { return static_cast<int>(std::lround(value * shadowScale)); };
+      const int sigma = static_cast<int>(std::ceil(style.softness * shadowScale));
+      const int x = sigma - scaled(style.offsetX);
+      const int y = sigma - scaled(style.offsetY);
+      wlr_scene_node_set_position(&background.shadow->node, full.x - x, full.y - y);
+      wlr_scene_shadow_set_size(background.shadow, full.width + sigma * 2, full.height + sigma * 2);
+      wlr_scene_shadow_set_blur_sigma(background.shadow, static_cast<float>(sigma));
+      wlr_scene_shadow_set_corner_radius(background.shadow, radius);
+      const float color[4] = {
+          shadow[0], shadow[1], shadow[2], shadow[3] * static_cast<float>(std::clamp(m_progress, 0.0, 1.0))
+      };
+      wlr_scene_shadow_set_color(background.shadow, color);
+      wlr_scene_shadow_set_clipped_region(
+          background.shadow,
+          clipped_region{.area = {x, y, full.width, full.height}, .corners = corner_radii_all(radius), .inside = false}
+      );
+    }
     // A fractional row lays out in content-local coordinates; the content tree maps them onto `presented`.
     const wlr_box local = presented != nullptr ? wlr_box{0, 0, full.width, full.height} : full;
     wlr_scene_node_set_position(&background.content->node, full.x - local.x, full.y - local.y);
@@ -1463,10 +1486,12 @@ namespace umbriel {
     if (background.tree == nullptr) {
       return background;
     }
-    // Rows stay below every card even when created after the overview scene was populated.
-    wlr_scene_node_place_above(&background.tree->node, &state.backgroundTint->node);
-    if (m_spread && config().appearance.shadow.enabled) {
-      // The spread's inset casts a window-style shadow; layoutSpreadBackground sizes and colors it.
+    // Rows stay below every card even when created after the overview scene was populated, and above the spread's
+    // strip, which they cover as the wallpaper grows back to the desktop.
+    wlr_scene_node_place_above(
+        &background.tree->node, state.strip != nullptr ? &state.strip->node : &state.backgroundTint->node
+    );
+    if (config().appearance.shadow.enabled) {
       const float clear[4] = {};
       background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
     }
@@ -2136,15 +2161,15 @@ namespace umbriel {
       const std::array<float, 4> backgroundTint = tint(config().colors.overview.backgroundTint, 0.0);
       state->backgroundTint = wlr_scene_rect_create(state->tree, 1, 1, backgroundTint.data());
       wlr_scene_rect_set_corner_radius(state->backgroundTint, 0);
+      if (m_spread && config().overview.spread.workspaceStrip) {
+        state->strip = wlr_scene_tree_create(state->tree);
+        state->stripMinis = state->strip != nullptr ? wlr_scene_tree_create(state->strip) : nullptr;
+      }
       state->workspaceBackgrounds.reserve(group->workspaceCount());
       for (size_t row = 0; row < group->workspaceCount(); ++row) {
         state->workspaceBackgrounds.push_back(createWorkspaceBackground(*state));
       }
       state->tileShadows = wlr_scene_tree_create(state->tree);
-      if (m_spread && config().overview.spread.workspaceStrip) {
-        state->strip = wlr_scene_tree_create(state->tree);
-        state->stripMinis = state->strip != nullptr ? wlr_scene_tree_create(state->strip) : nullptr;
-      }
       state->activeWorkspaceIndex = group->active() != nullptr ? group->active()->index() : 0;
       state->rowScroll.snap(static_cast<double>(state->activeWorkspaceIndex));
       OutputState* raw = state.get();
