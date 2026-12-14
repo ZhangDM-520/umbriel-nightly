@@ -538,6 +538,7 @@ namespace umbriel {
     ViewClick m_lastTitleBarClick;
     ViewClick m_lastPillClick;
     ViewClick m_lastTiledEdgeClick;
+    std::optional<int32_t> m_touchPillId;
     struct SsdButtonPress {
       View* view = nullptr;
       SsdFramePart part = SsdFramePart::None;

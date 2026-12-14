@@ -862,6 +862,7 @@ namespace umbriel {
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
     m_grabButton = 0;
+    m_touchPillId.reset();
     if (DragPill* pill = m_server->dragPillOrNull()) {
       pill->clearDrag();
       m_server->syncDragPill();
