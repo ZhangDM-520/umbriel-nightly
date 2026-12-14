@@ -353,6 +353,7 @@ namespace umbriel {
     bool buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void releaseButton(uint32_t timeMsec, uint32_t button);
     bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
+    bool isDragPillUncoveredAt(double x, double y, const View* target) const;
     bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
     bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
     void deliverPress(

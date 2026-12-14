@@ -15,7 +15,7 @@ namespace umbriel {
   class Output;
   class View;
 
-  // Single compositor-owned floating drag pill manager rendered in SceneRoot::Overlays for the focused window.
+  // Single compositor-owned floating drag pill manager rendered directly above the focused window's scene tree.
   // Supports up to 4 independent edge slots (Top, Bottom, Right, Left) inset from the content edge.
   class DragPill final : public Animatable {
   public:
@@ -28,7 +28,7 @@ namespace umbriel {
     void sync(View* focusedView);
     void hide();
     void onOutputRemoved(const Output* output);
-    void updateHover(double x, double y);
+    void updateHover(double x, double y, bool uncovered = true);
     void beginDrag(DragPillEdge edge);
     void setDragOffset(double dx, double dy);
     void clearDrag();
@@ -61,6 +61,8 @@ namespace umbriel {
     static constexpr std::size_t slotIndex(DragPillEdge edge) { return static_cast<std::size_t>(edge); }
 
     void ensureSlotScene(Slot& slot);
+    void placeSlotAbove(Slot& slot, View* target);
+    void reparentSlotToFallback(Slot& slot);
     void applyVisual(Slot& slot, const wlr_box& box);
     void applyColor(Slot& slot, DragPillEdge edge);
     void fadeSlotTo(Slot& slot, double target);

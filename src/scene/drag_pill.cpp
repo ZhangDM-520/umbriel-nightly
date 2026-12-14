@@ -87,9 +87,48 @@ namespace umbriel {
     }
   }
 
+  void DragPill::placeSlotAbove(Slot& slot, View* target) {
+    if (slot.tree == nullptr) {
+      return;
+    }
+    wlr_scene_tree* viewTree = target != nullptr ? target->sceneTree() : nullptr;
+    wlr_scene_tree* viewParent = viewTree != nullptr ? viewTree->node.parent : nullptr;
+    wlr_scene_tree* desiredParent = viewParent != nullptr ? viewParent : m_parent;
+    if (slot.tree->node.parent != desiredParent) {
+      wlr_scene_node_reparent(&slot.tree->node, desiredParent);
+      slot.appliedBox = std::nullopt;
+    }
+    if (viewTree != nullptr && slot.tree->node.parent == viewParent) {
+      wlr_scene_node_place_above(&slot.tree->node, &viewTree->node);
+    }
+  }
+
+  void DragPill::reparentSlotToFallback(Slot& slot) {
+    if (slot.tree == nullptr || slot.tree->node.parent == m_parent) {
+      return;
+    }
+    int oldPx = 0;
+    int oldPy = 0;
+    if (slot.tree->node.parent != nullptr) {
+      wlr_scene_node_coords(&slot.tree->node.parent->node, &oldPx, &oldPy);
+    }
+    wlr_scene_node_reparent(&slot.tree->node, m_parent);
+    if (slot.appliedBox.has_value()) {
+      const wlr_box layoutBox{
+          .x = slot.appliedBox->x + oldPx,
+          .y = slot.appliedBox->y + oldPy,
+          .width = slot.appliedBox->width,
+          .height = slot.appliedBox->height,
+      };
+      slot.appliedBox = std::nullopt;
+      applyVisual(slot, layoutBox);
+    }
+  }
+
   void DragPill::disableIfFadedOut(Slot& slot) {
     if (!slot.visible && !slot.opacity.animating() && slot.tree != nullptr && slot.opacity.current() <= 0.001) {
       wlr_scene_node_set_enabled(&slot.tree->node, false);
+      reparentSlotToFallback(slot);
     }
   }
 
@@ -123,6 +162,7 @@ namespace umbriel {
       return;
     }
     if (m_draggedEdge.has_value() && m_target == focusedView) {
+      placeSlotAbove(m_slots[slotIndex(*m_draggedEdge)], focusedView);
       return;
     }
     int sx = 0;
@@ -167,6 +207,8 @@ namespace umbriel {
           && !targetChanged
           && slot.layout.has_value()
           && boxEqual(slot.layout->visual, layout->visual)) {
+        placeSlotAbove(slot, focusedView);
+        applyVisual(slot, slot.layout->visual);
         applyColor(slot, edge);
         continue;
       }
@@ -175,6 +217,7 @@ namespace umbriel {
         m_hoveredEdge = std::nullopt;
       }
       ensureSlotScene(slot);
+      placeSlotAbove(slot, focusedView);
       slot.layout = *layout;
       slot.visible = true;
       wlr_scene_node_set_enabled(&slot.tree->node, true);
@@ -194,7 +237,9 @@ namespace umbriel {
     m_hoveredEdge = std::nullopt;
     m_draggedEdge = std::nullopt;
     for (const DragPillEdge edge : kAllEdges) {
-      hideSlot(m_slots[slotIndex(edge)], edge);
+      Slot& slot = m_slots[slotIndex(edge)];
+      reparentSlotToFallback(slot);
+      hideSlot(slot, edge);
     }
     if (!hasActiveAnimations()) {
       m_output = nullptr;
@@ -216,12 +261,13 @@ namespace umbriel {
       slot.appliedColor = std::nullopt;
       if (slot.tree != nullptr) {
         wlr_scene_node_set_enabled(&slot.tree->node, false);
+        reparentSlotToFallback(slot);
       }
     }
   }
 
-  void DragPill::updateHover(double x, double y) {
-    const auto next = hitTestEdge(x, y);
+  void DragPill::updateHover(double x, double y, bool uncovered) {
+    const auto next = uncovered ? hitTestEdge(x, y) : std::nullopt;
     if (m_hoveredEdge == next) {
       return;
     }
@@ -318,12 +364,23 @@ namespace umbriel {
     if (slot.visual == nullptr || slot.outline == nullptr || slot.shadow == nullptr) {
       return;
     }
-    if (slot.appliedBox.has_value() && boxEqual(*slot.appliedBox, box)) {
+    int parentX = 0;
+    int parentY = 0;
+    if (slot.tree != nullptr && slot.tree->node.parent != nullptr) {
+      wlr_scene_node_coords(&slot.tree->node.parent->node, &parentX, &parentY);
+    }
+    const wlr_box localBox{
+        .x = box.x - parentX,
+        .y = box.y - parentY,
+        .width = box.width,
+        .height = box.height,
+    };
+    if (slot.appliedBox.has_value() && boxEqual(*slot.appliedBox, localBox)) {
       return;
     }
-    slot.appliedBox = box;
-    const int w = std::max(1, box.width);
-    const int h = std::max(1, box.height);
+    slot.appliedBox = localBox;
+    const int w = std::max(1, localBox.width);
+    const int h = std::max(1, localBox.height);
     const int radius = std::max(1, std::min(w, h) / 2);
 
     const int ow = w + 2 * kOutlinePad;
@@ -332,15 +389,17 @@ namespace umbriel {
 
     const int sw = ow + 2 * kShadowPad;
     const int sh = oh + 2 * kShadowPad;
-    wlr_scene_node_set_position(&slot.shadow->node, box.x - kOutlinePad - kShadowPad, box.y - kOutlinePad - kShadowPad);
+    wlr_scene_node_set_position(
+        &slot.shadow->node, localBox.x - kOutlinePad - kShadowPad, localBox.y - kOutlinePad - kShadowPad
+    );
     wlr_scene_shadow_set_size(slot.shadow, sw, sh);
     wlr_scene_shadow_set_corner_radius(slot.shadow, oRadius);
 
-    wlr_scene_node_set_position(&slot.outline->node, box.x - kOutlinePad, box.y - kOutlinePad);
+    wlr_scene_node_set_position(&slot.outline->node, localBox.x - kOutlinePad, localBox.y - kOutlinePad);
     wlr_scene_rect_set_size(slot.outline, ow, oh);
     wlr_scene_rect_set_corner_radius(slot.outline, oRadius);
 
-    wlr_scene_node_set_position(&slot.visual->node, box.x, box.y);
+    wlr_scene_node_set_position(&slot.visual->node, localBox.x, localBox.y);
     wlr_scene_rect_set_size(slot.visual, w, h);
     wlr_scene_rect_set_corner_radius(slot.visual, radius);
   }

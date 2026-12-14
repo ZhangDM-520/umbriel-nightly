@@ -97,7 +97,7 @@ namespace umbriel {
         m_server->syncDragPill();
         if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
           if (const auto edge = pill->hitTestEdge(lx, ly)) {
-            if (View* target = pill->targetView()) {
+            if (View* target = pill->targetView(); target != nullptr && layer == nullptr && view == target) {
               const auto& pillCfg = config().appearance.dragPill;
               m_server->focusView(target, FocusReason::PointerPress);
               const double dx = lx - m_lastPillClick.x;

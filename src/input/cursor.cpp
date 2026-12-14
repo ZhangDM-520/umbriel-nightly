@@ -1195,7 +1195,9 @@ namespace umbriel {
         && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       m_server->syncDragPill();
       if (DragPill* pill = m_server->dragPillOrNull();
-          pill != nullptr && pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()) {
+          pill != nullptr
+          && pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+          && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, pill->targetView())) {
         const auto& pillCfg = config().appearance.dragPill;
         const auto& action = eventDir == WheelDirection::Up ? pillCfg.scrollUp : pillCfg.scrollDown;
         if (action) {
@@ -1454,7 +1456,9 @@ namespace umbriel {
     }
 
     if (DragPill* pill = m_server->dragPillOrNull()) {
-      pill->updateHover(m_cursor->x, m_cursor->y);
+      const bool uncovered = pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+          && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, pill->targetView());
+      pill->updateHover(m_cursor->x, m_cursor->y, uncovered);
     }
     const auto frameHit = m_server->ssdFrameAt(hit);
     View* frameView = frameHit ? frameHit->view : nullptr;

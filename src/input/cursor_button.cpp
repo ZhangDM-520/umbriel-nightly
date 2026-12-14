@@ -349,6 +349,18 @@ namespace umbriel {
     resetMode();
   }
 
+  bool Cursor::isDragPillUncoveredAt(double x, double y, const View* target) const {
+    if (target == nullptr) {
+      return false;
+    }
+    wlr_surface* surface = nullptr;
+    double sx = 0;
+    double sy = 0;
+    LayerSurface* layer = nullptr;
+    const View* view = m_server->viewAt(x, y, &surface, &sx, &sy, &layer);
+    return layer == nullptr && view == target;
+  }
+
   bool Cursor::pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view) {
     // Scene hit testing lets covered chrome stay covered by windows and panels. Mod+left and Mod+right on the frame
     // grab the window as they do on its content.
@@ -361,7 +373,8 @@ namespace umbriel {
       m_server->syncDragPill();
       if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
         if (const auto edge = pill->hitTestEdge(m_cursor->x, m_cursor->y)) {
-          if (View* target = pill->targetView()) {
+          if (View* target = pill->targetView();
+              target != nullptr && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, target)) {
             const auto& pillCfg = config().appearance.dragPill;
             if (button == BTN_MIDDLE || button == BTN_RIGHT) {
               const auto& action = button == BTN_MIDDLE ? pillCfg.middleClick : pillCfg.rightClick;
