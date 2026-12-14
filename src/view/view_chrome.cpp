@@ -120,7 +120,10 @@ namespace umbriel {
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarVisualHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
-      m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+      m_ssdFrame = std::make_unique<SsdFrame>(
+          chromeParent(), TabLabelCache::shared(), m_sceneTree, m_server->colorManager(),
+          wl_display_get_event_loop(m_server->display())
+      );
     }
     if (m_ssdFrame == nullptr) {
       return;
@@ -130,6 +133,7 @@ namespace umbriel {
         && hints.maxWidth == hints.minWidth
         && hints.maxHeight > 0
         && hints.maxHeight == hints.minHeight;
+    m_ssdFrame->setColorSource(m_titleBarColorSource);
     m_ssdFrame->setTitle(title() != nullptr ? title() : "");
     m_ssdFrame->setResizable(!m_tiled);
     m_ssdFrame->setMaximizeEnabled(!fixed);
@@ -142,6 +146,7 @@ namespace umbriel {
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
     m_ssdFrame->setBlurLive(m_dragBlurLive);
+    m_ssdFrame->setContentSurface(rootSurface(), geometryBox());
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();
     layoutChromeAttachment(content.width, content.height);
