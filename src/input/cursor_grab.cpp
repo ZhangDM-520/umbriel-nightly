@@ -425,7 +425,26 @@ namespace umbriel {
     const DragPillDelta scaled = dragPillJoystickDelta(
         m_cursor->x - grab.startX, m_cursor->y - grab.startY, config().appearance.dragPill.sensitivity
     );
-    return {grab.startX + scaled.dx, grab.startY + scaled.dy};
+    double pointerX = grab.startX + scaled.dx;
+    double pointerY = grab.startY + scaled.dy;
+    if (grab.view != nullptr) {
+      double clampedX = pointerX;
+      double clampedY = pointerY;
+      wlr_output_layout_closest_point(m_server->outputLayout(), nullptr, pointerX, pointerY, &clampedX, &clampedY);
+      const wlr_box bounds = m_server->usableAreaAt(clampedX, clampedY);
+      if (bounds.width > 0 && bounds.height > 0) {
+        const int targetX = static_cast<int>(std::lround(pointerX - grab.offsetX));
+        const int targetY = static_cast<int>(std::lround(pointerY - grab.offsetY));
+        const FloatingPoint clamped = grab.view->grabbableOrigin({targetX, targetY}, bounds);
+        if (clamped.x != targetX) {
+          pointerX = static_cast<double>(clamped.x) + grab.offsetX;
+        }
+        if (clamped.y != targetY) {
+          pointerY = static_cast<double>(clamped.y) + grab.offsetY;
+        }
+      }
+    }
+    return {pointerX, pointerY};
   }
 
   void Cursor::processMove() {
@@ -441,7 +460,8 @@ namespace umbriel {
       }
     }
     grab->view->setDragPosition(
-        static_cast<int>(pointerX - grab->offsetX), static_cast<int>(pointerY - grab->offsetY), grab->stackingLayout
+        static_cast<int>(std::lround(pointerX - grab->offsetX)),
+        static_cast<int>(std::lround(pointerY - grab->offsetY)), grab->stackingLayout
     );
     if (grab->physics) {
       grab->view->moveDragPhysics(pointerX - grab->lastX, pointerY - grab->lastY);
@@ -482,6 +502,7 @@ namespace umbriel {
       view->setDragPosition(m_cursor->x - grab.offsetX, m_cursor->y - grab.offsetY, grab.stackingLayout);
     }
     m_lastTitleBarClick = {};
+    m_lastPillClick = {};
     grab.pending = false;
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceHeights = captureColumnHeights(*grab.sourceWorkspace, *grab.view);
@@ -1043,6 +1064,9 @@ namespace umbriel {
   void Cursor::forgetView(const View* view) {
     if (m_lastTitleBarClick.view == view) {
       m_lastTitleBarClick = {};
+    }
+    if (m_lastPillClick.view == view) {
+      m_lastPillClick = {};
     }
     if (m_lastTiledEdgeClick.view == view) {
       m_lastTiledEdgeClick = {};

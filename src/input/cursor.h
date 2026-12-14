@@ -529,18 +529,15 @@ namespace umbriel {
       View* view = nullptr;
     };
     ModRightClick m_lastModRightClick;
-    struct TitleBarClick {
+    struct ViewClick {
       uint32_t timeMsec = 0;
       double x = 0;
       double y = 0;
       View* view = nullptr;
-    } m_lastTitleBarClick;
-    struct TiledEdgeClick {
-      uint32_t timeMsec = 0;
-      double x = 0;
-      double y = 0;
-      View* view = nullptr;
-    } m_lastTiledEdgeClick;
+    };
+    ViewClick m_lastTitleBarClick;
+    ViewClick m_lastPillClick;
+    ViewClick m_lastTiledEdgeClick;
     struct SsdButtonPress {
       View* view = nullptr;
       SsdFramePart part = SsdFramePart::None;

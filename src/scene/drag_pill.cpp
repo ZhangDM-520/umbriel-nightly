@@ -118,13 +118,7 @@ namespace umbriel {
 
   void DragPill::sync(View* focusedView) {
     const auto& pillCfg = config().appearance.dragPill;
-    if (!pillCfg.enabled
-        || focusedView == nullptr
-        || !focusedView->mapped()
-        || focusedView->currentFullscreen()
-        || focusedView->maximizedToEdges()
-        || focusedView->scheduledMaximized()
-        || focusedView->floatingMaximized()) {
+    if (!pillCfg.enabled || focusedView == nullptr || !focusedView->mapped() || focusedView->currentFullscreen()) {
       hide();
       return;
     }

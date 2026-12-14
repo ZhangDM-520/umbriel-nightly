@@ -1051,6 +1051,15 @@ namespace umbriel {
           bool right = false;
           bool operator==(const Edges&) const = default;
         } edges;
+        std::optional<Keybind> doubleClick = [] {
+          Keybind bind;
+          bind.action = KeybindAction::ToggleMaximize;
+          return bind;
+        }();
+        std::optional<Keybind> middleClick;
+        std::optional<Keybind> rightClick;
+        std::optional<Keybind> scrollUp;
+        std::optional<Keybind> scrollDown;
         bool operator==(const DragPill&) const = default;
       } dragPill;
       bool preferNoCsd = true;

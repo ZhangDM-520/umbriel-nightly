@@ -1185,6 +1185,35 @@ namespace umbriel {
     if (Overview* overview = m_server->overview()) {
       overview->cancelNavigation();
     }
+    if (effective == 0
+        && isVertical
+        && (event->delta != 0 || event->delta_discrete != 0)
+        && isPassthrough()
+        && !m_server->sessionLocked()
+        && m_server->exclusiveKeyboardLayer() == nullptr
+        && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
+      m_server->syncDragPill();
+      if (DragPill* pill = m_server->dragPillOrNull();
+          pill != nullptr && pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()) {
+        const auto& pillCfg = config().appearance.dragPill;
+        const auto& action = eventDir == WheelDirection::Up ? pillCfg.scrollUp : pillCfg.scrollDown;
+        if (action) {
+          const Keybind bind = *action;
+          const double step =
+              event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+          double& accumulated = m_wheelAccum[0];
+          if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+            accumulated = 0.0;
+          }
+          accumulated += step;
+          while (std::abs(accumulated) >= 1.0) {
+            m_server->executeAction(bind);
+            accumulated -= std::copysign(1.0, accumulated);
+          }
+          return;
+        }
+      }
+    }
     // Arm only when a bind matches this exact direction and modifier set.
     bool armed = false;
     for (const Keybind& bind : config().keybinds) {

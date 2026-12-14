@@ -357,20 +357,48 @@ namespace umbriel {
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       return false;
     }
-    if (button == BTN_LEFT && !modHeld) {
+    if (!modHeld && (button == BTN_LEFT || button == BTN_MIDDLE || button == BTN_RIGHT)) {
       m_server->syncDragPill();
       if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
         if (const auto edge = pill->hitTestEdge(m_cursor->x, m_cursor->y)) {
           if (View* target = pill->targetView()) {
-            clearPointerFocus();
-            m_server->focusView(target, FocusReason::PointerPress);
-            if (beginMove(target, button, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true})) {
-              pill->beginDrag(*edge);
-              m_server->syncDragPill();
+            const auto& pillCfg = config().appearance.dragPill;
+            if (button == BTN_MIDDLE || button == BTN_RIGHT) {
+              const auto& action = button == BTN_MIDDLE ? pillCfg.middleClick : pillCfg.rightClick;
+              if (action) {
+                m_lastPillClick = {};
+                clearPointerFocus();
+                m_server->focusView(target, FocusReason::PointerPress);
+                m_server->executeAction(*action);
+                m_swallowedButtons.push_back(button);
+                return true;
+              }
+            } else {
+              clearPointerFocus();
+              m_server->focusView(target, FocusReason::PointerPress);
+              const double dx = m_cursor->x - m_lastPillClick.x;
+              const double dy = m_cursor->y - m_lastPillClick.y;
+              if (pillCfg.doubleClick
+                  && m_lastPillClick.view == target
+                  && timeMsec - m_lastPillClick.timeMsec <= kDoubleClickMsec
+                  && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+                m_lastPillClick = {};
+                m_server->executeAction(*pillCfg.doubleClick);
+                m_swallowedButtons.push_back(button);
+                return true;
+              }
+              m_lastPillClick = {.timeMsec = timeMsec, .x = m_cursor->x, .y = m_cursor->y, .view = target};
+              const bool maximized =
+                  target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+              if (!maximized
+                  && beginMove(target, button, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true})) {
+                pill->beginDrag(*edge);
+                m_server->syncDragPill();
+                return true;
+              }
+              m_swallowedButtons.push_back(button);
               return true;
             }
-            m_swallowedButtons.push_back(button);
-            return true;
           }
         }
       }

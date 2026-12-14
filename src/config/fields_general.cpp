@@ -89,6 +89,50 @@ namespace umbriel {
       return fields;
     }
 
+    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
+    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
+      const auto value = node.value<std::string>();
+      if (!value) {
+        warnAt(node.source(), "{} must be a string", path);
+        return std::nullopt;
+      }
+      Keybind bind;
+      if (!parseAction(*value, bind)) {
+        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
+        return std::nullopt;
+      }
+      if (const auto invalid =
+              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
+        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
+        return std::nullopt;
+      }
+      return bind;
+    }
+
+    template <typename T>
+    registry::Field<T> optionalActionField(
+        std::string_view name, std::optional<Keybind> T::* member, std::string_view defaultAction = {}
+    ) {
+      auto reader = [member](
+                        const toml::node& node, const std::string& path, T& target, registry::ReadContext& context
+                    ) {
+        if (const auto value = node.value<std::string>(); value && value->empty()) {
+          target.*member = std::nullopt;
+          return;
+        }
+        if (auto bind = parseActionKey(node, path, context.loaded)) {
+          target.*member = std::move(*bind);
+        }
+      };
+      if (defaultAction.empty()) {
+        return registry::custom<T>(name, registry::KeyDescription("string").withFormat("action"), std::move(reader));
+      }
+      return registry::custom<T>(
+          name, registry::KeyDescription("string").withFormat("action"), std::move(reader),
+          [defaultValue = std::string(defaultAction)](const T&) { return nlohmann::ordered_json(defaultValue); }
+      );
+    }
+
     const registry::Fields<Config::Appearance>& appearanceFields() {
       using registry::boolean;
       using registry::integer;
@@ -203,6 +247,11 @@ namespace umbriel {
           integer("thickness", 2, 32, &A::DragPill::thickness),
           real("sensitivity", 0.25, 5.0, &A::DragPill::sensitivity),
           registry::table("edges", &A::DragPill::edges, dragPillEdges),
+          optionalActionField("double_click", &A::DragPill::doubleClick, "window-toggle-maximize"),
+          optionalActionField("middle_click", &A::DragPill::middleClick),
+          optionalActionField("right_click", &A::DragPill::rightClick),
+          optionalActionField("scroll_up", &A::DragPill::scrollUp),
+          optionalActionField("scroll_down", &A::DragPill::scrollDown),
       };
       static const registry::Fields<A> fields{
           integer("border_width", 0, 100, &A::borderWidth),
@@ -285,26 +334,6 @@ namespace umbriel {
           ),
       };
       return fields;
-    }
-
-    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
-    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
-      const auto value = node.value<std::string>();
-      if (!value) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      Keybind bind;
-      if (!parseAction(*value, bind)) {
-        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
-        return std::nullopt;
-      }
-      if (const auto invalid =
-              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
-        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
-        return std::nullopt;
-      }
-      return bind;
     }
 
     const registry::Fields<Config::HotCorners>& hotCornerFields() {
