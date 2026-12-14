@@ -5,7 +5,6 @@
 
 #include <array>
 #include <optional>
-#include <span>
 
 struct wlr_scene_rect;
 struct wlr_scene_shadow;
@@ -25,7 +24,7 @@ namespace umbriel {
     DragPill(const DragPill&) = delete;
     DragPill& operator=(const DragPill&) = delete;
 
-    void sync(View* focusedView, std::span<const wlr_box> occluders = {}, bool requireClear = false);
+    void sync(View* focusedView);
     void hide();
     void setHovered(bool hovered);
     void setDragOffset(double dx, double dy);

@@ -118,7 +118,6 @@ sensitivity = 1.0
 | `sensitivity` | `1.0`   | Multiplier on the radial joystick movement curve (`0.25` to `5.0`).            |
 
 - Picks an edge (`Top`, `Bottom`, `Right`, `Left`) with clearance to the screen boundary—horizontal on top/bottom edges, vertical on left/right edges.
-- When `input.focus.follows_mouse` is enabled (`!= "off"`), edges that overlap another visible window or lack full screen-edge clearance are skipped; the pill hides if no unobstructed edge is available.
 - Dragging stretches the pill toward the pointer and moves the window with nonlinear joystick scaling (matching `Mod`+drag behavior, including tab groups and drop targets).
 
 ## Blur

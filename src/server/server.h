@@ -829,7 +829,6 @@ namespace umbriel {
     std::unique_ptr<ScratchpadManager> m_scratchpadManager;
     std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<DragPill> m_dragPill;
-    std::vector<wlr_box> m_dragPillOccluders;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
 #ifdef UMBRIEL_HARNESS

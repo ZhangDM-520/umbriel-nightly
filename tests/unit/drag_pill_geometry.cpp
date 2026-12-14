@@ -91,31 +91,4 @@ UMBRIEL_TEST(stretchExpandsTowardCursor) {
   CHECK(left.x + left.width == rest->visual.x + rest->visual.width);
 }
 
-UMBRIEL_TEST(requireClearAvoidsOccludedEdgeAndHidesWhenNoneClear) {
-  const wlr_box output{0, 0, 1920, 1080};
-  const wlr_box window{400, 200, 600, 400};
-
-  // Window sitting above `window` blocks Top; Bottom is clear.
-  const wlr_box above{400, 50, 600, 145};
-  const auto ignoredWhenDisabled = umbriel::computeDragPillLayout(window, output, {}, {&above, 1}, false);
-  CHECK(ignoredWhenDisabled.has_value());
-  CHECK(ignoredWhenDisabled->edge == umbriel::DragPillEdge::Top);
-
-  const auto avoidsTop = umbriel::computeDragPillLayout(window, output, {}, {&above, 1}, true);
-  CHECK(avoidsTop.has_value());
-  CHECK(avoidsTop->edge == umbriel::DragPillEdge::Bottom);
-
-  // Thin window sitting only in the gap corridor between `window` and its top pill also blocks Top.
-  const wlr_box inGap{650, 194, 100, 4};
-  const auto avoidsCorridor = umbriel::computeDragPillLayout(window, output, {}, {&inGap, 1}, true);
-  CHECK(avoidsCorridor.has_value());
-  CHECK(avoidsCorridor->edge == umbriel::DragPillEdge::Bottom);
-
-  // Two side-by-side tiled windows with narrow outer gaps (10px < minClearance) and neighbor on Right -> hides.
-  const wlr_box tiledLeft{10, 10, 945, 1060};
-  const wlr_box tiledRight{965, 10, 945, 1060};
-  const auto hidden = umbriel::computeDragPillLayout(tiledLeft, output, {}, {&tiledRight, 1}, true);
-  CHECK(!hidden.has_value());
-}
-
 int main() { return RUN_TESTS(); }
