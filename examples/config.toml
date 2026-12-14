@@ -88,6 +88,7 @@ files = []
 # length = 52
 # thickness = 6
 # sensitivity = 1.0
+# edges = { top = true, bottom = false, left = false, right = false }
 
 [appearance.blur]
 radius = 3

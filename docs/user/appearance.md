@@ -98,7 +98,7 @@ opaque_fullscreen = true
 
 ## Drag pill
 
-An optional floating capsule rendered outside the focused window's border (both tiled and floating) for joystick-style window movement. Hidden when the focused window is maximized or fullscreen.
+Optional floating capsule(s) rendered inside the focused window (both tiled and floating), inset from the client content edge(s), for joystick-style window movement. Hidden on maximized or fullscreen windows, in overview, during session lock, or during manual drags.
 
 ```toml
 [appearance.drag_pill]
@@ -107,18 +107,20 @@ gap = 12
 length = 52
 thickness = 6
 sensitivity = 1.0
+edges = { top = true, bottom = false, left = false, right = false }
 ```
 
-| Key           | Default | Description                                                                    |
-| ------------- | ------- | ------------------------------------------------------------------------------ |
-| `enabled`     | `false` | Show the floating border drag pill on the focused window.                      |
-| `gap`         | `12`    | Distance from the window border in logical pixels (scales with display scale). |
-| `length`      | `52`    | Capsule length along the window edge in logical pixels.                        |
-| `thickness`   | `6`     | Capsule thickness across the window edge in logical pixels.                    |
-| `sensitivity` | `1.0`   | Multiplier on the radial joystick movement curve (`0.25` to `5.0`).            |
+| Key           | Default                                                       | Description                                                                                   |
+| ------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `enabled`     | `false`                                                       | Show the floating drag pill(s) inside the focused window.                                     |
+| `gap`         | `12`                                                          | Inset from the inner window content edge in logical pixels (scales with display).             |
+| `length`      | `52`                                                          | Capsule length along the window edge in logical pixels.                                       |
+| `thickness`   | `6`                                                           | Capsule thickness across the window edge in logical pixels.                                   |
+| `sensitivity` | `1.0`                                                         | Multiplier on the radial joystick movement curve (`0.25` to `5.0`).                           |
+| `edges`       | `{ top = true, bottom = false, left = false, right = false }` | Which content edges display a drag pill (`top`/`bottom` horizontal, `left`/`right` vertical). |
 
-- Picks an edge (`Top`, `Bottom`, `Right`, `Left`) with clearance to the screen boundary—horizontal on top/bottom edges, vertical on left/right edges.
-- Dragging stretches the pill toward the pointer and moves the window with nonlinear joystick scaling (matching `Mod`+drag behavior, including tab groups and drop targets).
+- Each enabled edge renders an independent capsule inset from the client content area (below any compositor titlebar).
+- Dragging stretches the grabbed pill toward the pointer, fades out any other active pills, and moves the window with nonlinear joystick scaling (matching `Mod`+drag behavior, including tab groups and drop targets).
 
 ## Blur
 

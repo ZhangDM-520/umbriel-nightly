@@ -864,6 +864,7 @@ namespace umbriel {
     m_grabButton = 0;
     if (DragPill* pill = m_server->dragPillOrNull()) {
       pill->clearDrag();
+      m_server->syncDragPill();
     }
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
@@ -1423,7 +1424,7 @@ namespace umbriel {
     }
 
     if (DragPill* pill = m_server->dragPillOrNull()) {
-      pill->setHovered(pill->hitTest(m_cursor->x, m_cursor->y));
+      pill->updateHover(m_cursor->x, m_cursor->y);
     }
     const auto frameHit = m_server->ssdFrameAt(hit);
     View* frameView = frameHit ? frameHit->view : nullptr;

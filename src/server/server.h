@@ -277,7 +277,6 @@ namespace umbriel {
     void unregisterAnimatable(Animatable* animatable);
     [[nodiscard]] HintRect& insertHint();
     void hideInsertHint();
-    [[nodiscard]] DragPill& dragPill();
     DragPill* dragPillOrNull() const { return m_dragPill.get(); }
     void syncDragPill();
     uint64_t uptimeMs() const;
@@ -828,6 +827,7 @@ namespace umbriel {
     std::unique_ptr<Overview> m_overview;
     std::unique_ptr<ScratchpadManager> m_scratchpadManager;
     std::unique_ptr<HintRect> m_insertHint;
+    [[nodiscard]] DragPill& dragPill();
     std::unique_ptr<DragPill> m_dragPill;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;

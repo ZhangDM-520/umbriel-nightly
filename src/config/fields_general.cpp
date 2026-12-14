@@ -190,12 +190,19 @@ namespace umbriel {
               }
           ),
       };
+      static const registry::Fields<A::DragPill::Edges> dragPillEdges{
+          boolean("top", &A::DragPill::Edges::top),
+          boolean("bottom", &A::DragPill::Edges::bottom),
+          boolean("left", &A::DragPill::Edges::left),
+          boolean("right", &A::DragPill::Edges::right),
+      };
       static const registry::Fields<A::DragPill> dragPill{
           boolean("enabled", &A::DragPill::enabled),
           integer("gap", 0, 128, &A::DragPill::gap),
           integer("length", 12, 240, &A::DragPill::length),
           integer("thickness", 2, 32, &A::DragPill::thickness),
           real("sensitivity", 0.25, 5.0, &A::DragPill::sensitivity),
+          registry::table("edges", &A::DragPill::edges, dragPillEdges),
       };
       static const registry::Fields<A> fields{
           integer("border_width", 0, 100, &A::borderWidth),

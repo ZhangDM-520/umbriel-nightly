@@ -6348,6 +6348,10 @@ UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
   CHECK(defaults.appearance.dragPill.length == 52);
   CHECK(defaults.appearance.dragPill.thickness == 6);
   CHECK(defaults.appearance.dragPill.sensitivity == 1.0);
+  CHECK(defaults.appearance.dragPill.edges.top);
+  CHECK(!defaults.appearance.dragPill.edges.bottom);
+  CHECK(!defaults.appearance.dragPill.edges.left);
+  CHECK(!defaults.appearance.dragPill.edges.right);
   const auto path = std::filesystem::temp_directory_path() / "umbriel_drag_pill_config.toml";
   {
     std::ofstream out(path);
@@ -6356,7 +6360,8 @@ UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
            "gap = 18\n"
            "length = 64\n"
            "thickness = 8\n"
-           "sensitivity = 0.75\n";
+           "sensitivity = 0.75\n"
+           "edges = { top = false, bottom = true, left = false, right = true }\n";
   }
   store.setRootPath(path, true);
   const auto reloaded = store.reload();
@@ -6367,6 +6372,10 @@ UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
   CHECK(parsed.length == 64);
   CHECK(parsed.thickness == 8);
   CHECK(parsed.sensitivity == 0.75);
+  CHECK(!parsed.edges.top);
+  CHECK(parsed.edges.bottom);
+  CHECK(!parsed.edges.left);
+  CHECK(parsed.edges.right);
   std::filesystem::remove(path);
 }
 

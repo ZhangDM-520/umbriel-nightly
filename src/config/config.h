@@ -1044,6 +1044,13 @@ namespace umbriel {
         int length = 52;
         int thickness = 6;
         double sensitivity = 1.0;
+        struct Edges {
+          bool top = true;
+          bool bottom = false;
+          bool left = false;
+          bool right = false;
+          bool operator==(const Edges&) const = default;
+        } edges;
         bool operator==(const DragPill&) const = default;
       } dragPill;
       bool preferNoCsd = true;

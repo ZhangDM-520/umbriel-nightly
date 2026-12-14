@@ -9,50 +9,54 @@ namespace {
   bool approx(double a, double b, double eps = 1e-6) { return std::abs(a - b) <= eps; }
 } // namespace
 
-UMBRIEL_TEST(edgeSelectionTopPreferredAndHorizontal) {
-  const wlr_box output{0, 0, 1920, 1080};
-  const wlr_box window{400, 200, 600, 400};
-  const auto layout = umbriel::computeDragPillLayout(window, output);
-  CHECK(layout.has_value());
-  CHECK(layout->edge == umbriel::DragPillEdge::Top);
-  CHECK(layout->visual.width == 52);
-  CHECK(layout->visual.height == 6);
-  CHECK(layout->visual.y == window.y - 12 - 6);
-}
+UMBRIEL_TEST(insideEdgePlacementOrientsAndInsetsFromContentEdge) {
+  const wlr_box content{400, 200, 600, 400};
 
-UMBRIEL_TEST(edgeSelectionFallsBackToBottomThenRightThenLeft) {
-  const wlr_box output{0, 0, 1920, 1080};
+  const auto top = umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Top);
+  CHECK(top.has_value());
+  CHECK(top->visual.width == 52);
+  CHECK(top->visual.height == 6);
+  CHECK(top->visual.y == content.y + 12);
 
-  // Top blocked -> Bottom (horizontal).
-  const auto bottom = umbriel::computeDragPillLayout({400, 10, 600, 400}, output);
+  const auto bottom = umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Bottom);
   CHECK(bottom.has_value());
-  CHECK(bottom->edge == umbriel::DragPillEdge::Bottom);
-  CHECK(bottom->visual.width > bottom->visual.height);
+  CHECK(bottom->visual.width == 52);
+  CHECK(bottom->visual.height == 6);
+  CHECK(bottom->visual.y == content.y + content.height - 12 - 6);
 
-  // Top and Bottom blocked -> Right (vertical).
-  const auto right = umbriel::computeDragPillLayout({400, 10, 600, 1060}, output);
-  CHECK(right.has_value());
-  CHECK(right->edge == umbriel::DragPillEdge::Right);
-  CHECK(right->visual.width == 6);
-  CHECK(right->visual.height == 52);
-
-  // Top, Bottom, Right blocked -> Left (vertical).
-  const auto left = umbriel::computeDragPillLayout({400, 10, 1510, 1060}, output);
+  const auto left = umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Left);
   CHECK(left.has_value());
-  CHECK(left->edge == umbriel::DragPillEdge::Left);
   CHECK(left->visual.width == 6);
   CHECK(left->visual.height == 52);
+  CHECK(left->visual.x == content.x + 12);
+
+  const auto right = umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Right);
+  CHECK(right.has_value());
+  CHECK(right->visual.width == 6);
+  CHECK(right->visual.height == 52);
+  CHECK(right->visual.x == content.x + content.width - 12 - 6);
+}
+
+UMBRIEL_TEST(hitBoxStaysInsideContentAndTinyWindowReturnsNullopt) {
+  const wlr_box content{100, 100, 300, 200};
+  const auto top = umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Top, {.length = 52, .thickness = 6, .gap = 0});
+  CHECK(top.has_value());
+  CHECK(top->hit.y >= content.y);
+  CHECK(top->hit.x >= content.x);
+
+  const wlr_box tiny{100, 100, 30, 30};
+  CHECK(!umbriel::computeDragPillForEdge(tiny, umbriel::DragPillEdge::Top).has_value());
+  CHECK(!umbriel::computeDragPillForEdge(tiny, umbriel::DragPillEdge::Right).has_value());
 }
 
 UMBRIEL_TEST(customMetricsApplyGapAndSize) {
-  const wlr_box output{0, 0, 1920, 1080};
-  const wlr_box window{400, 200, 600, 400};
-  const auto layout = umbriel::computeDragPillLayout(window, output, {.length = 64, .thickness = 8, .gap = 20});
+  const wlr_box content{400, 200, 600, 400};
+  const auto layout =
+      umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Top, {.length = 64, .thickness = 8, .gap = 20});
   CHECK(layout.has_value());
-  CHECK(layout->edge == umbriel::DragPillEdge::Top);
   CHECK(layout->visual.width == 64);
   CHECK(layout->visual.height == 8);
-  CHECK(layout->visual.y == window.y - 20 - 8);
+  CHECK(layout->visual.y == content.y + 20);
 }
 
 UMBRIEL_TEST(joystickCurveIsGentleIsotropicAndScalesWithSensitivity) {
@@ -77,8 +81,7 @@ UMBRIEL_TEST(joystickCurveIsGentleIsotropicAndScalesWithSensitivity) {
 }
 
 UMBRIEL_TEST(stretchExpandsTowardCursor) {
-  const wlr_box output{0, 0, 1920, 1080};
-  const auto rest = umbriel::computeDragPillLayout({400, 200, 600, 400}, output);
+  const auto rest = umbriel::computeDragPillForEdge({400, 200, 600, 400}, umbriel::DragPillEdge::Top);
   CHECK(rest.has_value());
 
   const wlr_box right = umbriel::computeStretchedDragPill(*rest, 40.0, 0.0);

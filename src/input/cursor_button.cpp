@@ -359,16 +359,19 @@ namespace umbriel {
     }
     if (button == BTN_LEFT && !modHeld) {
       m_server->syncDragPill();
-      if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr && pill->hitTest(m_cursor->x, m_cursor->y)) {
-        if (View* target = pill->targetView()) {
-          clearPointerFocus();
-          m_server->focusView(target, FocusReason::PointerPress);
-          if (beginMove(target, button, true, true)) {
-            std::get<MoveGrab>(m_grab).carryTabGroup = true;
+      if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
+        if (const auto edge = pill->hitTestEdge(m_cursor->x, m_cursor->y)) {
+          if (View* target = pill->targetView()) {
+            clearPointerFocus();
+            m_server->focusView(target, FocusReason::PointerPress);
+            if (beginMove(target, button, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true})) {
+              pill->beginDrag(*edge);
+              m_server->syncDragPill();
+              return true;
+            }
+            m_swallowedButtons.push_back(button);
             return true;
           }
-          m_swallowedButtons.push_back(button);
-          return true;
         }
       }
     }
@@ -401,7 +404,7 @@ namespace umbriel {
         target->setMaximizedLikeClientRequest(!maximized);
       } else {
         m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
-        if (beginMove(target, button, true)) {
+        if (beginMove(target, button, {.deferUntilThreshold = true})) {
           return true;
         }
       }

@@ -1373,10 +1373,16 @@ namespace umbriel {
         || (m_cursor != nullptr && m_cursor->hasManualDrag());
     View* focused =
         (!suppressed && m_seat != nullptr) ? View::fromSurface(m_seat->wlr()->keyboard_state.focused_surface) : nullptr;
-    dragPill().sync(focused);
-    if (m_dragPill != nullptr && m_dragPill->hasActiveAnimations()) {
-      if (Output* out = focused != nullptr ? focused->currentOutput() : nullptr) {
-        out->scheduleFullFrame();
+    DragPill& pill = dragPill();
+    pill.sync(focused);
+    if (pill.hasActiveAnimations()) {
+      if (const Output* pillOut = pill.output()) {
+        for (const auto& out : m_outputs) {
+          if (out.get() == pillOut) {
+            out->scheduleFullFrame();
+            break;
+          }
+        }
       }
     }
   }

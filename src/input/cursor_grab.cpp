@@ -144,10 +144,11 @@ namespace umbriel {
     return isResizingWorkspace(workspace) && grab->edgeDrag;
   }
 
-  bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold, bool joystick) {
+  bool Cursor::beginMove(View* view, uint32_t button, MoveOptions options) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
+    bool deferUntilThreshold = options.deferUntilThreshold;
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
     view = view->placementRoot();
     if (!isPassthrough()) {
@@ -192,6 +193,8 @@ namespace umbriel {
         .startY = m_cursor->y,
         .lastX = m_cursor->x,
         .lastY = m_cursor->y,
+        .carryTabGroup = options.carryTabGroup,
+        .joystick = options.joystick,
         .tabGroup = {},
     };
     if (grab.sourceWorkspace != nullptr) {
@@ -203,7 +206,6 @@ namespace umbriel {
           .column = std::max(0, grab.sourceColumn),
       };
     }
-    grab.joystick = joystick;
     m_grab = grab;
     m_grabButton = button;
     if (!grab.pending) {
@@ -363,7 +365,7 @@ namespace umbriel {
         || !m_clientPointerPress
         || m_clientPointerPress->button != *button
         || m_clientPointerPress->serial != m_server->seat()->wlr()->pointer_state.grab_serial
-        || !beginMove(view, *button, true)) {
+        || !beginMove(view, *button, {.deferUntilThreshold = true})) {
       return;
     }
     auto& grab = std::get<MoveGrab>(m_grab);

@@ -23,7 +23,6 @@ namespace umbriel {
   };
 
   struct DragPillLayout {
-    DragPillEdge edge = DragPillEdge::Top;
     wlr_box visual{};
     wlr_box hit{};
   };
@@ -35,13 +34,13 @@ namespace umbriel {
 
   constexpr int kDragPillHitPadMain = 12;
   constexpr int kDragPillHitPadCross = 8;
-  constexpr int kDragPillMinClearance = 48;
   constexpr int kDragPillMaxStretch = 20;
 
-  // Choose an edge (Top -> Bottom -> Right -> Left) with sufficient clearance to the output boundary, falling back to
-  // the edge with the most clearance. Top/Bottom orient horizontally; Left/Right orient vertically.
+  // Compute the pill layout inset inside `contentBox` along `edge`.
+  // Top/Bottom orient horizontally; Left/Right orient vertically.
+  // Returns std::nullopt if `contentBox` is too small to contain the pill.
   std::optional<DragPillLayout>
-  computeDragPillLayout(const wlr_box& windowBox, const wlr_box& outputBox, DragPillMetrics metrics = {});
+  computeDragPillForEdge(const wlr_box& contentBox, DragPillEdge edge, DragPillMetrics metrics = {});
 
   // Gentler radial joystick transfer curve scaled by `sensitivity` (default 1.0):
   // ~14.5 px at 10 px, ~122 px at 50 px, ~370 px at 100 px.

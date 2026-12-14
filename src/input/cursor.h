@@ -38,6 +38,12 @@ namespace umbriel {
   struct SceneHit;
   struct SsdFrameHit;
 
+  struct MoveOptions {
+    bool deferUntilThreshold = false;
+    bool joystick = false;
+    bool carryTabGroup = false;
+  };
+
   class Cursor {
     struct PassthroughGrab {};
     // What the drop does with the dragged window. A press of the free mouse
@@ -83,7 +89,7 @@ namespace umbriel {
       bool physics = false;
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
-      // Drag initiated from the floating border drag pill uses nonlinear joystick scaling.
+      // Drag initiated from the floating drag pill uses nonlinear joystick scaling.
       bool joystick = false;
       LiftedTabGroup tabGroup;
     };
@@ -216,7 +222,7 @@ namespace umbriel {
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
-    bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false, bool joystick = false);
+    bool beginMove(View* view, uint32_t button, MoveOptions options = {});
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
     // A null seat client is an X11 move/resize request, which carries no serial.

@@ -1,85 +1,38 @@
 #include "scene/drag_pill_geometry.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace umbriel {
 
-  namespace {
-    constexpr int kEdgeInset = 2;
-
-    int clampSpan(int pos, int size, int minPos, int maxPos) {
-      if (maxPos - minPos <= size) {
-        return minPos + (maxPos - minPos - size) / 2;
-      }
-      return std::clamp(pos, minPos, maxPos - size);
-    }
-  } // namespace
-
   std::optional<DragPillLayout>
-  computeDragPillLayout(const wlr_box& windowBox, const wlr_box& outputBox, DragPillMetrics metrics) {
-    if (windowBox.width <= 0 || windowBox.height <= 0 || outputBox.width <= 0 || outputBox.height <= 0) {
+  computeDragPillForEdge(const wlr_box& contentBox, DragPillEdge edge, DragPillMetrics metrics) {
+    if (contentBox.width <= 0 || contentBox.height <= 0) {
       return std::nullopt;
     }
 
     const int length = std::max(12, metrics.length);
     const int thickness = std::max(2, metrics.thickness);
     const int gap = std::max(0, metrics.gap);
-    const int minClearance = std::max(kDragPillMinClearance, gap + thickness + 30);
-
-    const int outRight = outputBox.x + outputBox.width;
-    const int outBottom = outputBox.y + outputBox.height;
-    const int winRight = windowBox.x + windowBox.width;
-    const int winBottom = windowBox.y + windowBox.height;
-
-    struct Candidate {
-      DragPillEdge edge;
-      int clearance;
-    };
-    const std::array<Candidate, 4> candidates{{
-        {DragPillEdge::Top, windowBox.y - outputBox.y},
-        {DragPillEdge::Bottom, outBottom - winBottom},
-        {DragPillEdge::Right, outRight - winRight},
-        {DragPillEdge::Left, windowBox.x - outputBox.x},
-    }};
-
-    DragPillEdge chosen = candidates[0].edge;
-    bool found = false;
-    for (const auto& candidate : candidates) {
-      if (candidate.clearance >= minClearance) {
-        chosen = candidate.edge;
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      int bestClearance = candidates[0].clearance;
-      for (const auto& candidate : candidates) {
-        if (candidate.clearance > bestClearance) {
-          bestClearance = candidate.clearance;
-          chosen = candidate.edge;
-        }
-      }
-    }
 
     wlr_box visual{};
     wlr_box hit{};
-    const int centerX = windowBox.x + windowBox.width / 2;
-    const int centerY = windowBox.y + windowBox.height / 2;
 
-    if (chosen == DragPillEdge::Top || chosen == DragPillEdge::Bottom) {
+    if (edge == DragPillEdge::Top || edge == DragPillEdge::Bottom) {
+      if (contentBox.width < length || contentBox.height < thickness) {
+        return std::nullopt;
+      }
       visual.width = length;
       visual.height = thickness;
-      visual.x = clampSpan(
-          centerX - visual.width / 2, visual.width, outputBox.x + kDragPillHitPadMain, outRight - kDragPillHitPadMain
-      );
-      if (chosen == DragPillEdge::Top) {
-        visual.y = std::clamp(
-            windowBox.y - gap - visual.height, outputBox.y + kEdgeInset, outBottom - visual.height - kEdgeInset
-        );
+      visual.x = contentBox.x + (contentBox.width - visual.width) / 2;
+      if (edge == DragPillEdge::Top) {
+        visual.y = std::clamp(contentBox.y + gap, contentBox.y, contentBox.y + contentBox.height - visual.height);
       } else {
-        visual.y = std::clamp(winBottom + gap, outputBox.y + kEdgeInset, outBottom - visual.height - kEdgeInset);
+        visual.y = std::clamp(
+            contentBox.y + contentBox.height - gap - visual.height,
+            contentBox.y,
+            contentBox.y + contentBox.height - visual.height
+        );
       }
       hit = {
           visual.x - kDragPillHitPadMain,
@@ -88,16 +41,19 @@ namespace umbriel {
           visual.height + 2 * kDragPillHitPadCross,
       };
     } else {
+      if (contentBox.height < length || contentBox.width < thickness) {
+        return std::nullopt;
+      }
       visual.width = thickness;
       visual.height = length;
-      visual.y = clampSpan(
-          centerY - visual.height / 2, visual.height, outputBox.y + kDragPillHitPadMain, outBottom - kDragPillHitPadMain
-      );
-      if (chosen == DragPillEdge::Right) {
-        visual.x = std::clamp(winRight + gap, outputBox.x + kEdgeInset, outRight - visual.width - kEdgeInset);
+      visual.y = contentBox.y + (contentBox.height - visual.height) / 2;
+      if (edge == DragPillEdge::Left) {
+        visual.x = std::clamp(contentBox.x + gap, contentBox.x, contentBox.x + contentBox.width - visual.width);
       } else {
         visual.x = std::clamp(
-            windowBox.x - gap - visual.width, outputBox.x + kEdgeInset, outRight - visual.width - kEdgeInset
+            contentBox.x + contentBox.width - gap - visual.width,
+            contentBox.x,
+            contentBox.x + contentBox.width - visual.width
         );
       }
       hit = {
@@ -108,10 +64,14 @@ namespace umbriel {
       };
     }
 
+    wlr_box clampedHit{};
+    if (!wlr_box_intersection(&clampedHit, &hit, &contentBox)) {
+      clampedHit = visual;
+    }
+
     return DragPillLayout{
-        .edge = chosen,
         .visual = visual,
-        .hit = hit,
+        .hit = clampedHit,
     };
   }
 

@@ -15,7 +15,8 @@ namespace umbriel {
   class Output;
   class View;
 
-  // Single compositor-owned floating border pill rendered in SceneRoot::Overlays for the focused window.
+  // Single compositor-owned floating drag pill manager rendered in SceneRoot::Overlays for the focused window.
+  // Supports up to 4 independent edge slots (Top, Bottom, Right, Left) inset from the content edge.
   class DragPill final : public Animatable {
   public:
     explicit DragPill(wlr_scene_tree* parent);
@@ -26,42 +27,52 @@ namespace umbriel {
 
     void sync(View* focusedView);
     void hide();
-    void setHovered(bool hovered);
+    void onOutputRemoved(const Output* output);
+    void updateHover(double x, double y);
+    void beginDrag(DragPillEdge edge);
     void setDragOffset(double dx, double dy);
     void clearDrag();
 
-    bool visible() const { return m_visible; }
-    bool hitTest(double x, double y) const;
-    View* targetView() const { return m_visible ? m_target : nullptr; }
+    bool visible() const;
+    std::optional<DragPillEdge> hitTestEdge(double x, double y) const;
+    View* targetView() const { return visible() ? m_target : nullptr; }
+    const Output* output() const { return m_output; }
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
-    bool hasActiveAnimations() const override { return m_opacity.animating(); }
+    bool hasActiveAnimations() const override;
     bool animatesOn(const Output* output) const override {
-      (void)output;
-      return m_opacity.animating();
+      return m_output == output && hasActiveAnimations();
     }
 
   private:
-    void ensureScene();
-    void applyVisual(const wlr_box& box);
-    void applyColor();
-    void fadeTo(double target);
-    void disableIfFadedOut();
+    struct Slot {
+      wlr_scene_tree* tree = nullptr;
+      wlr_scene_shadow* shadow = nullptr;
+      wlr_scene_rect* outline = nullptr;
+      wlr_scene_rect* visual = nullptr;
+      std::optional<DragPillLayout> layout;
+      std::optional<wlr_box> appliedBox;
+      std::optional<std::array<float, 4>> appliedColor;
+      AnimatedValue opacity{0.0};
+      bool visible = false;
+    };
+
+    static constexpr std::size_t slotIndex(DragPillEdge edge) { return static_cast<std::size_t>(edge); }
+
+    void ensureSlotScene(Slot& slot);
+    void applyVisual(Slot& slot, const wlr_box& box);
+    void applyColor(Slot& slot, DragPillEdge edge);
+    void fadeSlotTo(Slot& slot, double target);
+    void hideSlot(Slot& slot, DragPillEdge edge);
+    void disableIfFadedOut(Slot& slot);
 
     wlr_scene_tree* m_parent = nullptr;
-    wlr_scene_tree* m_tree = nullptr;
-    wlr_scene_shadow* m_shadow = nullptr;
-    wlr_scene_rect* m_outline = nullptr;
-    wlr_scene_rect* m_visual = nullptr;
+    std::array<Slot, 4> m_slots{};
     View* m_target = nullptr;
-    std::optional<DragPillLayout> m_layout;
-    std::optional<wlr_box> m_appliedBox;
-    std::optional<std::array<float, 4>> m_appliedColor;
-    AnimatedValue m_opacity{0.0};
-    bool m_visible = false;
-    bool m_hovered = false;
-    bool m_dragging = false;
+    const Output* m_output = nullptr;
+    std::optional<DragPillEdge> m_hoveredEdge;
+    std::optional<DragPillEdge> m_draggedEdge;
   };
 
 } // namespace umbriel

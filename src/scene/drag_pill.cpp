@@ -1,12 +1,12 @@
 #include "scene/drag_pill.h"
 
 #include "config/config.h"
-#include "output/output.h"
 #include "scene/color.h"
 #include "view/view.h"
 
-// clang-format off
 #include <algorithm>
+
+// clang-format off
 #include "wlr.h"
 // clang-format on
 
@@ -23,51 +23,97 @@ namespace umbriel {
     constexpr int kOutlinePad = 1;
     constexpr int kShadowPad = 6;
 
+    constexpr std::array<DragPillEdge, 4> kAllEdges{
+        DragPillEdge::Top,
+        DragPillEdge::Bottom,
+        DragPillEdge::Right,
+        DragPillEdge::Left,
+    };
+
     bool boxEqual(const wlr_box& a, const wlr_box& b) {
       return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+    }
+
+    bool edgeEnabled(const Config::Appearance::DragPill::Edges& edges, DragPillEdge edge) {
+      switch (edge) {
+      case DragPillEdge::Top:
+        return edges.top;
+      case DragPillEdge::Bottom:
+        return edges.bottom;
+      case DragPillEdge::Right:
+        return edges.right;
+      case DragPillEdge::Left:
+        return edges.left;
+      }
+      return false;
     }
   } // namespace
 
   DragPill::DragPill(wlr_scene_tree* parent) : m_parent(parent) {}
 
   DragPill::~DragPill() {
-    if (m_tree != nullptr) {
-      wlr_scene_node_destroy(&m_tree->node);
-      m_tree = nullptr;
-      m_shadow = nullptr;
-      m_outline = nullptr;
-      m_visual = nullptr;
+    for (auto& slot : m_slots) {
+      if (slot.tree != nullptr) {
+        wlr_scene_node_destroy(&slot.tree->node);
+        slot.tree = nullptr;
+        slot.shadow = nullptr;
+        slot.outline = nullptr;
+        slot.visual = nullptr;
+      }
     }
   }
 
-  void DragPill::ensureScene() {
-    if (m_tree != nullptr) {
+  void DragPill::ensureSlotScene(Slot& slot) {
+    if (slot.tree != nullptr) {
       return;
     }
-    m_tree = wlr_scene_tree_create(m_parent);
+    slot.tree = wlr_scene_tree_create(m_parent);
     constexpr float kClear[4] = {0.0F, 0.0F, 0.0F, 0.0F};
-    m_shadow = wlr_scene_shadow_create(m_tree, 1, 1, 1, kShadowSigma, kClear);
-    m_outline = wlr_scene_rect_create(m_tree, 1, 1, kClear);
-    m_outline->accepts_input = false;
-    m_visual = wlr_scene_rect_create(m_tree, 1, 1, kClear);
-    m_visual->accepts_input = false;
-    wlr_scene_node_set_enabled(&m_tree->node, false);
+    slot.shadow = wlr_scene_shadow_create(slot.tree, 1, 1, 1, kShadowSigma, kClear);
+    slot.outline = wlr_scene_rect_create(slot.tree, 1, 1, kClear);
+    slot.outline->accepts_input = false;
+    slot.visual = wlr_scene_rect_create(slot.tree, 1, 1, kClear);
+    slot.visual->accepts_input = false;
+    wlr_scene_node_set_enabled(&slot.tree->node, false);
   }
 
-  void DragPill::fadeTo(double target) {
+  void DragPill::fadeSlotTo(Slot& slot, double target) {
     const auto& animation = config().animation;
     const auto& border = animation.border;
     if (animation.enabled && border.enabled && border.durationMs > 0) {
-      m_opacity.retarget(target, border.durationMs, border.curve);
+      slot.opacity.retarget(target, border.durationMs, border.curve);
     } else {
-      m_opacity = AnimatedValue{target};
+      slot.opacity = AnimatedValue{target};
     }
   }
 
-  void DragPill::disableIfFadedOut() {
-    if (!m_visible && !m_opacity.animating() && m_tree != nullptr && m_opacity.current() <= 0.001) {
-      wlr_scene_node_set_enabled(&m_tree->node, false);
+  void DragPill::disableIfFadedOut(Slot& slot) {
+    if (!slot.visible && !slot.opacity.animating() && slot.tree != nullptr && slot.opacity.current() <= 0.001) {
+      wlr_scene_node_set_enabled(&slot.tree->node, false);
     }
+  }
+
+  void DragPill::hideSlot(Slot& slot, DragPillEdge edge) {
+    if (!slot.visible && !slot.layout.has_value()) {
+      return;
+    }
+    slot.visible = false;
+    slot.layout = std::nullopt;
+    if (slot.tree != nullptr) {
+      fadeSlotTo(slot, 0.0);
+      if (slot.opacity.animating()) {
+        applyColor(slot, edge);
+      }
+      disableIfFadedOut(slot);
+    }
+  }
+
+  bool DragPill::visible() const {
+    return std::ranges::any_of(m_slots, [](const Slot& s) { return s.visible; });
+  }
+
+  bool DragPill::hasActiveAnimations() const {
+    return std::ranges::any_of(m_slots, [](const Slot& s) { return s.opacity.animating(); });
   }
 
   void DragPill::sync(View* focusedView) {
@@ -82,12 +128,7 @@ namespace umbriel {
       hide();
       return;
     }
-    if (m_dragging && m_target == focusedView && m_layout.has_value()) {
-      return;
-    }
-    Output* output = focusedView->currentOutput();
-    if (output == nullptr) {
-      hide();
+    if (m_draggedEdge.has_value() && m_target == focusedView) {
       return;
     }
     int sx = 0;
@@ -97,124 +138,196 @@ namespace umbriel {
       return;
     }
     const auto size = focusedView->currentSize();
-    const int border = focusedView->decorationBorderWidth();
-    const int titleH = focusedView->titleBarHeight();
-    const wlr_box windowBox{
-        .x = sx - border,
-        .y = sy - titleH - border,
-        .width = size.width + 2 * border,
-        .height = size.height + titleH + 2 * border,
+    const wlr_box contentBox{
+        .x = sx,
+        .y = sy,
+        .width = size.width,
+        .height = size.height,
     };
     const DragPillMetrics metrics{
         .length = pillCfg.length,
         .thickness = pillCfg.thickness,
         .gap = pillCfg.gap,
     };
-    const auto layout = computeDragPillLayout(windowBox, output->layoutBox(), metrics);
-    if (!layout) {
-      hide();
-      return;
-    }
 
-    if (m_visible
-        && m_target == focusedView
-        && m_layout.has_value()
-        && m_layout->edge == layout->edge
-        && boxEqual(m_layout->visual, layout->visual)) {
-      applyColor();
-      return;
-    }
-
-    const bool appearing = !m_visible || m_target != focusedView;
-    ensureScene();
+    const bool targetChanged = m_target != focusedView;
     m_target = focusedView;
-    m_layout = *layout;
-    m_visible = true;
-    wlr_scene_node_set_enabled(&m_tree->node, true);
-    applyVisual(m_layout->visual);
-    if (appearing) {
-      m_opacity = AnimatedValue{0.0};
-      fadeTo(1.0);
+    m_output = focusedView->currentOutput();
+    if (targetChanged) {
+      m_hoveredEdge = std::nullopt;
+      m_draggedEdge = std::nullopt;
     }
-    applyColor();
+
+    for (const DragPillEdge edge : kAllEdges) {
+      Slot& slot = m_slots[slotIndex(edge)];
+      if (!edgeEnabled(pillCfg.edges, edge)) {
+        hideSlot(slot, edge);
+        continue;
+      }
+      const auto layout = computeDragPillForEdge(contentBox, edge, metrics);
+      if (!layout) {
+        hideSlot(slot, edge);
+        continue;
+      }
+      if (slot.visible
+          && !targetChanged
+          && slot.layout.has_value()
+          && boxEqual(slot.layout->visual, layout->visual)) {
+        applyColor(slot, edge);
+        continue;
+      }
+      const bool appearing = !slot.visible || targetChanged;
+      if (m_hoveredEdge == edge) {
+        m_hoveredEdge = std::nullopt;
+      }
+      ensureSlotScene(slot);
+      slot.layout = *layout;
+      slot.visible = true;
+      wlr_scene_node_set_enabled(&slot.tree->node, true);
+      applyVisual(slot, slot.layout->visual);
+      if (appearing) {
+        if (targetChanged) {
+          slot.opacity = AnimatedValue{0.0};
+        }
+        fadeSlotTo(slot, 1.0);
+      }
+      applyColor(slot, edge);
+    }
   }
 
   void DragPill::hide() {
-    const bool wasVisible = m_visible;
-    m_visible = false;
-    m_hovered = false;
-    m_dragging = false;
     m_target = nullptr;
-    m_layout.reset();
-    if (m_tree == nullptr || (!wasVisible && !m_opacity.animating())) {
-      return;
+    m_hoveredEdge = std::nullopt;
+    m_draggedEdge = std::nullopt;
+    for (const DragPillEdge edge : kAllEdges) {
+      hideSlot(m_slots[slotIndex(edge)], edge);
     }
-    if (wasVisible) {
-      fadeTo(0.0);
+    if (!hasActiveAnimations()) {
+      m_output = nullptr;
     }
-    applyColor();
-    disableIfFadedOut();
   }
 
-  bool DragPill::tickAnimations(double nowMsec) {
-    if (!m_opacity.tick(nowMsec)) {
-      disableIfFadedOut();
-      return false;
-    }
-    applyColor();
-    disableIfFadedOut();
-    return m_opacity.animating();
-  }
-
-  void DragPill::setHovered(bool hovered) {
-    if (!m_visible) {
-      hovered = false;
-    }
-    if (m_hovered == hovered) {
+  void DragPill::onOutputRemoved(const Output* output) {
+    if (output == nullptr || m_output != output) {
       return;
     }
-    m_hovered = hovered;
-    if (m_visual != nullptr) {
-      applyColor();
+    m_output = nullptr;
+    m_target = nullptr;
+    m_hoveredEdge = std::nullopt;
+    m_draggedEdge = std::nullopt;
+    for (auto& slot : m_slots) {
+      slot.visible = false;
+      slot.layout = std::nullopt;
+      slot.opacity = AnimatedValue{0.0};
+      slot.appliedColor = std::nullopt;
+      if (slot.tree != nullptr) {
+        wlr_scene_node_set_enabled(&slot.tree->node, false);
+      }
+    }
+  }
+
+  void DragPill::updateHover(double x, double y) {
+    const auto next = hitTestEdge(x, y);
+    if (m_hoveredEdge == next) {
+      return;
+    }
+    const auto prev = m_hoveredEdge;
+    m_hoveredEdge = next;
+    if (prev.has_value()) {
+      Slot& slot = m_slots[slotIndex(*prev)];
+      if (slot.visible) {
+        applyColor(slot, *prev);
+      }
+    }
+    if (next.has_value()) {
+      Slot& slot = m_slots[slotIndex(*next)];
+      if (slot.visible) {
+        applyColor(slot, *next);
+      }
+    }
+  }
+
+  void DragPill::beginDrag(DragPillEdge edge) {
+    Slot& active = m_slots[slotIndex(edge)];
+    if (!active.visible || !active.layout.has_value()) {
+      return;
+    }
+    m_draggedEdge = edge;
+    applyColor(active, edge);
+    for (const DragPillEdge other : kAllEdges) {
+      if (other != edge) {
+        hideSlot(m_slots[slotIndex(other)], other);
+      }
     }
   }
 
   void DragPill::setDragOffset(double dx, double dy) {
-    if (!m_visible || !m_layout.has_value()) {
+    if (!m_draggedEdge.has_value()) {
       return;
     }
-    const bool wasDragging = m_dragging;
-    m_dragging = true;
-    applyVisual(computeStretchedDragPill(*m_layout, dx, dy));
-    if (!wasDragging) {
-      applyColor();
+    Slot& slot = m_slots[slotIndex(*m_draggedEdge)];
+    if (!slot.visible || !slot.layout.has_value()) {
+      return;
     }
+    applyVisual(slot, computeStretchedDragPill(*slot.layout, dx, dy));
+    applyColor(slot, *m_draggedEdge);
   }
 
   void DragPill::clearDrag() {
-    if (!m_dragging) {
+    if (!m_draggedEdge.has_value()) {
       return;
     }
-    m_dragging = false;
-    if (m_visible && m_layout.has_value()) {
-      applyVisual(m_layout->visual);
-      applyColor();
+    const DragPillEdge prev = *m_draggedEdge;
+    m_draggedEdge = std::nullopt;
+    Slot& slot = m_slots[slotIndex(prev)];
+    if (slot.visible && slot.layout.has_value()) {
+      applyVisual(slot, slot.layout->visual);
+      applyColor(slot, prev);
     }
   }
 
-  bool DragPill::hitTest(double x, double y) const {
-    return m_visible && m_layout.has_value() && wlr_box_contains_point(&m_layout->hit, x, y);
+  std::optional<DragPillEdge> DragPill::hitTestEdge(double x, double y) const {
+    for (const DragPillEdge edge : kAllEdges) {
+      const Slot& slot = m_slots[slotIndex(edge)];
+      if (!slot.visible || !slot.layout.has_value()) {
+        continue;
+      }
+      const wlr_box& hit = slot.layout->hit;
+      if (x >= hit.x && x < hit.x + hit.width && y >= hit.y && y < hit.y + hit.height) {
+        return edge;
+      }
+    }
+    return std::nullopt;
   }
 
-  void DragPill::applyVisual(const wlr_box& box) {
-    if (m_visual == nullptr || m_outline == nullptr || m_shadow == nullptr) {
-      return;
+  bool DragPill::tickAnimations(double nowMsec) {
+    bool anyAnimating = false;
+    for (const DragPillEdge edge : kAllEdges) {
+      Slot& slot = m_slots[slotIndex(edge)];
+      if (!slot.opacity.animating()) {
+        continue;
+      }
+      const bool stillAnimating = slot.opacity.tick(nowMsec);
+      if (slot.tree != nullptr) {
+        applyColor(slot, edge);
+        disableIfFadedOut(slot);
+      }
+      anyAnimating = anyAnimating || stillAnimating;
     }
-    if (m_appliedBox.has_value() && boxEqual(*m_appliedBox, box)) {
-      return;
+    if (!anyAnimating && !visible()) {
+      m_output = nullptr;
     }
-    m_appliedBox = box;
+    return anyAnimating;
+  }
 
+  void DragPill::applyVisual(Slot& slot, const wlr_box& box) {
+    if (slot.visual == nullptr || slot.outline == nullptr || slot.shadow == nullptr) {
+      return;
+    }
+    if (slot.appliedBox.has_value() && boxEqual(*slot.appliedBox, box)) {
+      return;
+    }
+    slot.appliedBox = box;
     const int w = std::max(1, box.width);
     const int h = std::max(1, box.height);
     const int radius = std::max(1, std::min(w, h) / 2);
@@ -225,44 +338,44 @@ namespace umbriel {
 
     const int sw = ow + 2 * kShadowPad;
     const int sh = oh + 2 * kShadowPad;
-    wlr_scene_node_set_position(&m_shadow->node, box.x - kOutlinePad - kShadowPad, box.y - kOutlinePad - kShadowPad);
-    wlr_scene_shadow_set_size(m_shadow, sw, sh);
-    wlr_scene_shadow_set_corner_radius(m_shadow, oRadius);
+    wlr_scene_node_set_position(&slot.shadow->node, box.x - kOutlinePad - kShadowPad, box.y - kOutlinePad - kShadowPad);
+    wlr_scene_shadow_set_size(slot.shadow, sw, sh);
+    wlr_scene_shadow_set_corner_radius(slot.shadow, oRadius);
 
-    wlr_scene_node_set_position(&m_outline->node, box.x - kOutlinePad, box.y - kOutlinePad);
-    wlr_scene_rect_set_size(m_outline, ow, oh);
-    wlr_scene_rect_set_corner_radius(m_outline, oRadius);
+    wlr_scene_node_set_position(&slot.outline->node, box.x - kOutlinePad, box.y - kOutlinePad);
+    wlr_scene_rect_set_size(slot.outline, ow, oh);
+    wlr_scene_rect_set_corner_radius(slot.outline, oRadius);
 
-    wlr_scene_node_set_position(&m_visual->node, box.x, box.y);
-    wlr_scene_rect_set_size(m_visual, w, h);
-    wlr_scene_rect_set_corner_radius(m_visual, radius);
+    wlr_scene_node_set_position(&slot.visual->node, box.x, box.y);
+    wlr_scene_rect_set_size(slot.visual, w, h);
+    wlr_scene_rect_set_corner_radius(slot.visual, radius);
   }
 
-  void DragPill::applyColor() {
-    if (m_visual == nullptr || m_outline == nullptr || m_shadow == nullptr) {
+  void DragPill::applyColor(Slot& slot, DragPillEdge edge) {
+    if (slot.visual == nullptr || slot.outline == nullptr || slot.shadow == nullptr) {
       return;
     }
-    const bool active = m_hovered || m_dragging;
-    const float fade = static_cast<float>(std::clamp(m_opacity.current(), 0.0, 1.0));
+    const bool active = (m_hoveredEdge == edge) || (m_draggedEdge == edge);
+    const float fade = static_cast<float>(std::clamp(slot.opacity.current(), 0.0, 1.0));
 
     float color[4]{};
     const float alpha = (active ? kActiveAlpha : kRestAlpha) * fade;
     premultiplied(color, config().colors.titleBar.text, alpha);
     const std::array<float, 4> key{color[0], color[1], color[2], color[3]};
-    if (m_appliedColor.has_value() && *m_appliedColor == key) {
+    if (slot.appliedColor.has_value() && *slot.appliedColor == key) {
       return;
     }
-    m_appliedColor = key;
+    slot.appliedColor = key;
 
     const float shadowAlpha = (active ? kShadowActiveAlpha : kShadowRestAlpha) * fade;
     const float shadowColor[4] = {0.0F, 0.0F, 0.0F, shadowAlpha};
-    wlr_scene_shadow_set_color(m_shadow, shadowColor);
+    wlr_scene_shadow_set_color(slot.shadow, shadowColor);
 
     const float outlineAlpha = (active ? kOutlineActiveAlpha : kOutlineRestAlpha) * fade;
     const float outlineColor[4] = {0.0F, 0.0F, 0.0F, outlineAlpha};
-    wlr_scene_rect_set_color(m_outline, outlineColor);
+    wlr_scene_rect_set_color(slot.outline, outlineColor);
 
-    wlr_scene_rect_set_color(m_visual, color);
+    wlr_scene_rect_set_color(slot.visual, color);
   }
 
 } // namespace umbriel
