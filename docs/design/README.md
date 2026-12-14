@@ -14,7 +14,7 @@ Start with the user guide when a detail affects configuration or normal use. Use
 - [Overview rendering](overview-rendering.md)
 - [Touchpad gestures](touchpad-gestures.md)
 - [Toplevel data drags](toplevel-drag.md)
-- [Floating drag pill](drag-pill.md)
+- [Accessibility](accessibility.md)
 - [Border rendering](border-rendering.md)
 - [Render performance](render-performance.md)
 - [Automatic HDR color feedback](automatic-hdr.md)
