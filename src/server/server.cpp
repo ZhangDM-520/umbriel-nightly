@@ -36,6 +36,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
@@ -643,6 +644,7 @@ namespace umbriel {
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
+    m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
@@ -748,6 +750,7 @@ namespace umbriel {
     }
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
+    m_outputRegionCaptureProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
@@ -840,6 +843,7 @@ namespace umbriel {
     m_tabletDevices.reset();
     m_switches.reset();
     m_outputs.clear();
+    m_unattachedWorkspaces.clear();
     m_inputMethodRelay.reset();
     m_seat.reset();
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy
@@ -1943,11 +1947,13 @@ namespace umbriel {
       active = owner->tickAnimations(nowMsec) || active;
     }
 
-    // A snapshot only exists while fading out, so a settled one is finished.
-    // Erasing destroys its scene tree and unregisters it.
+    // Reap finished fades and released holds after every animation owner has ticked.
     std::erase_if(m_closeSnapshots, [this](const std::unique_ptr<CloseSnapshot>& snap) {
       if (snap->hasActiveAnimations()) {
         return false;
+      }
+      if (Output* output = snap->windowCloseOutput()) {
+        output->scheduleScratchRetirement();
       }
       unregisterAnimatable(snap.get());
       return true;
@@ -1965,6 +1971,15 @@ namespace umbriel {
     }
     return std::ranges::any_of(m_animatables, [output](const Animatable* owner) {
       return owner->hasActiveAnimations() && owner->animatesOn(output);
+    });
+  }
+
+  bool Server::windowCloseAnimationActiveFor(const Output* output) const {
+    if (output == nullptr) {
+      return false;
+    }
+    return std::ranges::any_of(m_closeSnapshots, [output](const auto& snapshot) {
+      return snapshot->windowCloseOutput() == output && snapshot->hasActiveAnimations();
     });
   }
 
