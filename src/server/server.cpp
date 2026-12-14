@@ -1373,7 +1373,36 @@ namespace umbriel {
         || (m_cursor != nullptr && m_cursor->hasManualDrag());
     View* focused =
         (!suppressed && m_seat != nullptr) ? View::fromSurface(m_seat->wlr()->keyboard_state.focused_surface) : nullptr;
-    dragPill().sync(focused);
+    const bool avoidOverlap = config().input.focus.followsMouseEnabled();
+    m_dragPillOccluders.clear();
+    if (avoidOverlap && focused != nullptr) {
+      Output* focusedOut = focused->currentOutput();
+      for (const auto& candidate : m_registry.all()) {
+        View* view = candidate.get();
+        if (view == focused || !view->mapped() || view->currentOutput() != focusedOut || view->sceneTree() == nullptr) {
+          continue;
+        }
+        int sx = 0;
+        int sy = 0;
+        if (!wlr_scene_node_coords(&view->sceneTree()->node, &sx, &sy)) {
+          continue;
+        }
+        const auto size = view->currentSize();
+        const int border = view->decorationBorderWidth();
+        const int titleH = view->titleBarHeight();
+        m_dragPillOccluders.push_back(wlr_box{
+            .x = sx - border,
+            .y = sy - titleH - border,
+            .width = size.width + 2 * border,
+            .height = size.height + titleH + 2 * border,
+        });
+      }
+    }
+    dragPill().sync(
+        focused,
+        avoidOverlap ? std::span<const wlr_box>{m_dragPillOccluders} : std::span<const wlr_box>{},
+        avoidOverlap
+    );
     if (m_dragPill != nullptr && m_dragPill->hasActiveAnimations()) {
       if (Output* out = focused != nullptr ? focused->currentOutput() : nullptr) {
         out->scheduleFullFrame();

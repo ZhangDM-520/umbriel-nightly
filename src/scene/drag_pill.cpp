@@ -70,7 +70,7 @@ namespace umbriel {
     }
   }
 
-  void DragPill::sync(View* focusedView) {
+  void DragPill::sync(View* focusedView, std::span<const wlr_box> occluders, bool requireClear) {
     const auto& pillCfg = config().appearance.dragPill;
     if (!pillCfg.enabled
         || focusedView == nullptr
@@ -110,7 +110,7 @@ namespace umbriel {
         .thickness = pillCfg.thickness,
         .gap = pillCfg.gap,
     };
-    const auto layout = computeDragPillLayout(windowBox, output->layoutBox(), metrics);
+    const auto layout = computeDragPillLayout(windowBox, output->layoutBox(), metrics, occluders, requireClear);
     if (!layout) {
       hide();
       return;
