@@ -81,7 +81,7 @@ namespace umbriel {
       return {};
     }
     const double clampedSens = std::clamp(sensitivity, 0.25, 5.0);
-    const double scale = clampedSens * (1.2 + 0.025 * r);
+    const double scale = clampedSens * (1.0 + 2.5 * (r / (r + 120.0)));
     return {dx * scale, dy * scale};
   }
 

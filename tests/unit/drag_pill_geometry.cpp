@@ -65,19 +65,25 @@ UMBRIEL_TEST(joystickCurveIsGentleIsotropicAndScalesWithSensitivity) {
   CHECK(approx(zero.dy, 0.0));
 
   const auto small = umbriel::dragPillJoystickDelta(10.0, 0.0);
-  CHECK(approx(small.dx, 14.5));
+  const double expectedSmall = 10.0 * (1.0 + 2.5 * (10.0 / 130.0));
+  CHECK(approx(small.dx, expectedSmall));
   CHECK(approx(small.dy, 0.0));
 
   const auto large = umbriel::dragPillJoystickDelta(100.0, 0.0);
-  CHECK(approx(large.dx, 370.0));
+  const double expectedLarge = 100.0 * (1.0 + 2.5 * (100.0 / 220.0));
+  CHECK(approx(large.dx, expectedLarge));
   CHECK(approx(large.dy, 0.0));
 
   const auto half = umbriel::dragPillJoystickDelta(100.0, 0.0, 0.5);
-  CHECK(approx(half.dx, 185.0));
+  CHECK(approx(half.dx, expectedLarge * 0.5));
 
   const double diag = 100.0 / std::numbers::sqrt2;
   const auto diagonal = umbriel::dragPillJoystickDelta(diag, diag);
-  CHECK(approx(std::hypot(diagonal.dx, diagonal.dy), 370.0, 1e-4));
+  CHECK(approx(std::hypot(diagonal.dx, diagonal.dy), expectedLarge, 1e-4));
+
+  const auto far = umbriel::dragPillJoystickDelta(10000.0, 0.0);
+  CHECK(far.dx > 34000.0);
+  CHECK(far.dx < 35000.0);
 }
 
 UMBRIEL_TEST(stretchExpandsTowardCursor) {

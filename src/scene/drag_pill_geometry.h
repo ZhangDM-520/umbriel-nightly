@@ -42,8 +42,9 @@ namespace umbriel {
   std::optional<DragPillLayout>
   computeDragPillForEdge(const wlr_box& contentBox, DragPillEdge edge, DragPillMetrics metrics = {});
 
-  // Gentler radial joystick transfer curve scaled by `sensitivity` (default 1.0):
-  // ~14.5 px at 10 px, ~122 px at 50 px, ~370 px at 100 px.
+  // Soft-capped radial joystick transfer curve scaled by `sensitivity` (default 1.0):
+  // starts at 1.0x near the anchor and asymptotically caps at 3.5x
+  // (~12 px at 10 px, ~87 px at 50 px, ~214 px at 100 px).
   DragPillDelta dragPillJoystickDelta(double dx, double dy, double sensitivity = 1.0);
 
   // Elastic stretch of the pill visual box toward the cursor offset from the drag anchor.
