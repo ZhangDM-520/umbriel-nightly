@@ -672,9 +672,10 @@ namespace umbriel {
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
         scratchpad != nullptr && destination != nullptr) {
       const bool fromHiddenPad = scratchpad->memberOfHiddenPad(view);
-      // A modal pad showing on the drop output adopts the window instead of the workspace underneath it. A member of a
-      // hidden pad has already left its pad with the pointer, so the visible pad adopts it; a member of a pad that is
-      // still showing roams with it instead. A lifted tab group or pin gesture keeps the workspace drop.
+      // A modal pad showing on the drop output adopts the window instead of the workspace underneath it (non-modal
+      // pads do not adopt drops). A member of a hidden pad has already left its pad with the pointer, so the visible
+      // pad adopts it; a member of a pad that is still showing roams with it instead. A lifted tab group or pin
+      // gesture keeps the workspace drop. Pinned by tests/harness/checks/scratchpad/drag_into_pad.sh.
       if ((!scratchpad->contains(view) || fromHiddenPad)
           && grab->tabGroup.tabs.empty()
           && grab->target != DragTarget::Pinned
