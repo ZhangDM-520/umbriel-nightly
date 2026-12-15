@@ -39,6 +39,9 @@ namespace umbriel {
   // Compute the pill layout inset inside `contentBox` along `edge`.
   // Top/Bottom orient horizontally; Left/Right orient vertically.
   // Returns std::nullopt if `contentBox` is too small to contain the pill.
+  // Keeping pills inside the content box is an invariant (pinned by `drag-pill-geometry`):
+  // the pointer never leaves the focused window to reach its pill, so `follows_mouse`
+  // cannot shift focus and placement needs no screen-edge or neighbor-overlap probing.
   std::optional<DragPillLayout>
   computeDragPillForEdge(const wlr_box& contentBox, DragPillEdge edge, DragPillMetrics metrics = {});
 

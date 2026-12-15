@@ -821,6 +821,7 @@ namespace umbriel {
     m_ipc.reset();
     m_insertHint.reset();
     if (m_dragPill != nullptr) {
+      // Unregister and destroy pill scene nodes before `m_scene` is torn down.
       unregisterAnimatable(m_dragPill.get());
       m_dragPill.reset();
     }

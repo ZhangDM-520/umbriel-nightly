@@ -72,6 +72,8 @@ namespace umbriel {
     wlr_scene_tree* m_parent = nullptr;
     std::array<Slot, 4> m_slots{};
     View* m_target = nullptr;
+    // Retained across fade-outs so `animatesOn(output)` wakes only that output and
+    // `Server::syncDragPill()` can still schedule a frame when `focused` becomes null.
     const Output* m_output = nullptr;
     std::optional<DragPillEdge> m_hoveredEdge;
     std::optional<DragPillEdge> m_draggedEdge;

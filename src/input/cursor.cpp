@@ -865,6 +865,7 @@ namespace umbriel {
     m_touchPillId.reset();
     if (DragPill* pill = m_server->dragPillOrNull()) {
       pill->clearDrag();
+      // Re-sync so non-dragged slots fade back in even after a sub-threshold click-release.
       m_server->syncDragPill();
     }
     if (restoreDragPresentation && view != nullptr) {
@@ -1193,6 +1194,7 @@ namespace umbriel {
         && !m_server->sessionLocked()
         && m_server->exclusiveKeyboardLayer() == nullptr
         && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
+      // Sync before hit-testing so wheel events between frames cannot hit stale geometry or a destroyed `View*`.
       m_server->syncDragPill();
       if (DragPill* pill = m_server->dragPillOrNull();
           pill != nullptr

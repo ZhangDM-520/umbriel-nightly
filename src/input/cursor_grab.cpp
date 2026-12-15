@@ -428,6 +428,8 @@ namespace umbriel {
     double pointerX = grab.startX + scaled.dx;
     double pointerY = grab.startY + scaled.dy;
     if (grab.view != nullptr) {
+      // Clamp against the closest output's usable area so tossed windows stop at the screen
+      // boundary while tiled drops and cross-output moves match the visual window position.
       double clampedX = pointerX;
       double clampedY = pointerY;
       wlr_output_layout_closest_point(m_server->outputLayout(), nullptr, pointerX, pointerY, &clampedX, &clampedY);

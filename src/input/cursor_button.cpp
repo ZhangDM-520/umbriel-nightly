@@ -370,6 +370,7 @@ namespace umbriel {
       return false;
     }
     if (!modHeld && (button == BTN_LEFT || button == BTN_MIDDLE || button == BTN_RIGHT)) {
+      // Sync before hit-testing so clicks between frames cannot hit stale geometry or a destroyed `View*`.
       m_server->syncDragPill();
       if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
         if (const auto edge = pill->hitTestEdge(m_cursor->x, m_cursor->y)) {
@@ -401,6 +402,7 @@ namespace umbriel {
                 return true;
               }
               m_lastPillClick = {.timeMsec = timeMsec, .x = m_cursor->x, .y = m_cursor->y, .view = target};
+              // Maximized windows keep pills visible for click/wheel gestures but block joystick movement.
               const bool maximized =
                   target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
               if (!maximized
