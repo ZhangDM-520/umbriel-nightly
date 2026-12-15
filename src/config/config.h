@@ -1043,6 +1043,7 @@ namespace umbriel {
         int gap = 12;
         int length = 52;
         int thickness = 6;
+        double opacity = 0.3;
         double sensitivity = 1.0;
         struct Edges {
           bool top = true;

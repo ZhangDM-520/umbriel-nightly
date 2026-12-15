@@ -245,6 +245,7 @@ namespace umbriel {
           integer("gap", 0, 128, &A::DragPill::gap),
           integer("length", 12, 240, &A::DragPill::length),
           integer("thickness", 2, 32, &A::DragPill::thickness),
+          real("opacity", 0.0, 1.0, &A::DragPill::opacity),
           real("sensitivity", 0.25, 5.0, &A::DragPill::sensitivity),
           registry::table("edges", &A::DragPill::edges, dragPillEdges),
           optionalActionField("double_click", &A::DragPill::doubleClick, "window-toggle-maximize"),

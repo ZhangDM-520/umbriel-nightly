@@ -6352,6 +6352,7 @@ UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
   CHECK(!defaults.appearance.dragPill.edges.bottom);
   CHECK(!defaults.appearance.dragPill.edges.left);
   CHECK(!defaults.appearance.dragPill.edges.right);
+  CHECK(defaults.appearance.dragPill.opacity == 0.3);
   CHECK(defaults.appearance.dragPill.doubleClick.has_value());
   CHECK(defaults.appearance.dragPill.doubleClick->action == umbriel::KeybindAction::ToggleMaximize);
   CHECK(!defaults.appearance.dragPill.middleClick.has_value());
@@ -6368,6 +6369,7 @@ UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
            "gap = 18\n"
            "length = 64\n"
            "thickness = 8\n"
+           "opacity = 0.5\n"
            "sensitivity = 0.75\n"
            "edges = { top = false, bottom = true, left = false, right = true }\n"
            "double_click = \"\"\n"
@@ -6384,6 +6386,7 @@ UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
   CHECK(parsed.gap == 18);
   CHECK(parsed.length == 64);
   CHECK(parsed.thickness == 8);
+  CHECK(parsed.opacity == 0.5);
   CHECK(parsed.sensitivity == 0.75);
   CHECK(!parsed.edges.top);
   CHECK(parsed.edges.bottom);

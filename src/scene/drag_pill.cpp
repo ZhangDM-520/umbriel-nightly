@@ -13,7 +13,6 @@
 namespace umbriel {
 
   namespace {
-    constexpr float kRestAlpha = 0.70F;
     constexpr float kActiveAlpha = 0.95F;
     constexpr float kOutlineRestAlpha = 0.50F;
     constexpr float kOutlineActiveAlpha = 0.75F;
@@ -410,21 +409,23 @@ namespace umbriel {
     }
     const bool active = (m_hoveredEdge == edge) || (m_draggedEdge == edge);
     const float fade = static_cast<float>(std::clamp(slot.opacity.current(), 0.0, 1.0));
+    const float restOpacity = static_cast<float>(std::clamp(config().appearance.dragPill.opacity, 0.0, 1.0));
+    const auto& borderColors = config().colors.border;
 
     float color[4]{};
-    const float alpha = (active ? kActiveAlpha : kRestAlpha) * fade;
-    premultiplied(color, config().colors.titleBar.text, alpha);
+    const float alpha = (active ? kActiveAlpha : restOpacity) * fade;
+    premultiplied(color, active ? borderColors.focused : borderColors.unfocused, alpha);
     const std::array<float, 4> key{color[0], color[1], color[2], color[3]};
     if (slot.appliedColor.has_value() && *slot.appliedColor == key) {
       return;
     }
     slot.appliedColor = key;
 
-    const float shadowAlpha = (active ? kShadowActiveAlpha : kShadowRestAlpha) * fade;
+    const float shadowAlpha = (active ? kShadowActiveAlpha : (kShadowRestAlpha * restOpacity)) * fade;
     const float shadowColor[4] = {0.0F, 0.0F, 0.0F, shadowAlpha};
     wlr_scene_shadow_set_color(slot.shadow, shadowColor);
 
-    const float outlineAlpha = (active ? kOutlineActiveAlpha : kOutlineRestAlpha) * fade;
+    const float outlineAlpha = (active ? kOutlineActiveAlpha : (kOutlineRestAlpha * restOpacity)) * fade;
     const float outlineColor[4] = {0.0F, 0.0F, 0.0F, outlineAlpha};
     wlr_scene_rect_set_color(slot.outline, outlineColor);
 
