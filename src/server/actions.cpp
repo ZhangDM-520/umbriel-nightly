@@ -52,7 +52,7 @@ namespace umbriel {
     }
 
     // Whether the pointer is carrying `view`. A carried window belongs to the drag: it is outside every pad and out of
-    // reach of the layout until the button is released.
+    // reach of the layout until the button is released. Pinned by tests/harness/checks/scratchpad/drag_pad_actions.sh.
     bool carried(Server& server, const View* view) { return view != nullptr && carriedView(server) == view; }
 
     bool isScratchpadTransferAction(KeybindAction action) {

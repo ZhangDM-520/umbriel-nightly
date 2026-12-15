@@ -581,6 +581,8 @@ namespace umbriel {
       return true;
     }
 
+    // A visible pad keeps its output while it shows, so window-move-to-scratchpad joins it there instead of following
+    // the pointer; only a hidden pad appears on the invoking output.
     if (!scratchpad->visible || scratchpad->output == nullptr) {
       moveScratchpad(name, invokingOutput);
       scratchpad = findScratchpad(name);
