@@ -511,6 +511,8 @@ namespace umbriel {
       return false;
     }
     const Cursor* cursor = m_server->cursor();
+    // Limit the workspace-wide hold to tiled views so an unrelated settling floating peer still retires its own size
+    // request while a tiled drag is held (tests/harness/checks/animation/resize_lag.sh).
     return cursor != nullptr && (cursor->isResizingView(this) || (m_tiled && cursor->isResizingWorkspace(m_workspace)));
   }
 

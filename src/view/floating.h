@@ -167,8 +167,10 @@ namespace umbriel {
           && (content == *target || (!pointerTracks && floatingSizeResponseUsable(content, base, supplied)));
     }
 
-    // An acknowledged native Wayland commit (even bufferless) proves the client processed the configure, so the active
-    // drag throttle can send the next target without waiting for a size change.
+    // An acknowledged native Wayland commit (even bufferless, e.g. a cell-snapped or size-constrained client) proves
+    // the client processed the configure, releasing the active-drag throttle without deadlock; `settled` stays strict
+    // so ownership handoff still waits for a drawn frame (tests/unit/floating.cpp,
+    // tests/harness/checks/animation/resize_lag.sh).
     bool releasesThrottle(uint32_t committedSerial, const std::array<int, 2>& content, bool ackedCommit) const {
       if (!throttled || !serialSettled(committedSerial, serial)) {
         return false;
