@@ -438,8 +438,14 @@ namespace umbriel {
     const int contentH = std::max(1, static_cast<int>(std::lround(world.height * z)));
     CardPose pose;
     pose.zoom = z;
-    pose.opacity = &card == m_dragCard ? static_cast<float>(config().appearance.dragOpacity) : 1.0F;
-    pose.shadowAlpha = desktopChromeAlpha();
+    const bool inactiveWorkspace =
+        &card != m_dragCard && card.view->workspace() != nullptr && !card.view->workspace()->active();
+    // Cards are unclipped along the workspace axis, so an inactive workspace's overhanging floating card can remain
+    // inside the output viewport at zoom 1.0; fade inactive rows with overview progress
+    // (overview/floating_overhang_fade).
+    const float inactiveFade = inactiveWorkspace ? static_cast<float>(std::clamp(m_progress, 0.0, 1.0)) : 1.0F;
+    pose.opacity = &card == m_dragCard ? static_cast<float>(config().appearance.dragOpacity) : inactiveFade;
+    pose.shadowAlpha = inactiveWorkspace ? 0.0F : desktopChromeAlpha();
     const wlr_fbox fractionalWorld = card.view->fractionalPresentedBox();
     wlr_fbox presented{};
     if (&card == m_dragCard) {
@@ -692,7 +698,7 @@ namespace umbriel {
       const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
           ? m_server->backgroundEffect()->region(surface)
           : nullptr;
-      card.blur.setAlpha(1.0F);
+      card.blur.setAlpha(cardOpacity);
       card.blur.update(
           card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
           entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
