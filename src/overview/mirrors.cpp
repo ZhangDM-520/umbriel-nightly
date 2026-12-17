@@ -162,6 +162,13 @@ namespace umbriel {
   void Overview::onDesktopSurfaceCommit(void* data) {
     auto* source = static_cast<DesktopSurface*>(data);
     source->mirror->sync(desktopSourceBuffer(*source), source->overview->m_server->colorManager());
+    forEachBackground(*source->state, [source](WorkspaceBackground& background) {
+      for (const auto& mirror : background.mirrors) {
+        if (mirror->source == source) {
+          mirror->opaqueDirty = true;
+        }
+      }
+    });
     source->overview->layoutOutput(*source->state);
     wlr_output_schedule_frame(source->state->output->wlr());
   }
@@ -290,6 +297,7 @@ namespace umbriel {
   }
 
   void Overview::syncCardSurfaces(Card* card) {
+    card->cachedLayout.reset();
     for (const auto& entry : card->surfaces) {
       entry->inTree = false;
     }
@@ -298,6 +306,7 @@ namespace umbriel {
 
   void Overview::onCardSurfaceDestroy(void* data) {
     auto* entry = static_cast<CardSurface*>(data);
+    entry->card->cachedLayout.reset();
     // Deletes the entry's mirror, and with it the card's copy.
     std::erase_if(entry->card->surfaces, [entry](const std::unique_ptr<CardSurface>& candidate) {
       return candidate.get() == entry;
