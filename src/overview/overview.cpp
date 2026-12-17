@@ -1920,7 +1920,7 @@ namespace umbriel {
     }
     if (m_closeHoverView == card->view) {
       m_closeHoverView = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     // A card rebuilt under a held press (the window pinned mid-press) must not leave the press or drag behind.
     if (m_pressCard == card) {
@@ -1928,7 +1928,7 @@ namespace umbriel {
     }
     if (m_spreadDragCard == card) {
       m_spreadDragCard = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     const auto* frame = dynamic_cast<const SsdFrame*>(card->frame.get());
     card->view->effects().detachNodes(
@@ -2444,6 +2444,7 @@ namespace umbriel {
     activateLiveTarget();
     m_server->cursor()->clearPointerFocus();
     m_server->cursor()->clearConstraint();
+    m_server->cursor()->refreshInteractiveCursor();
 
     applyProgress();
     m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, true);
@@ -2547,6 +2548,9 @@ namespace umbriel {
     m_pressTab = nullptr;
     m_stripPressWorkspace = nullptr;
     clearMiddlePress();
+    if (std::exchange(m_closeHoverView, nullptr) != nullptr) {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
     for (const auto& state : m_outputs) {
@@ -2785,12 +2789,8 @@ namespace umbriel {
     m_spreadClosePressed = false;
     m_spreadBackgroundPressed = false;
     m_closePressView = nullptr;
-    if (std::exchange(m_closeHoverView, nullptr) != nullptr) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
-    if (std::exchange(m_spreadDragCard, nullptr) != nullptr) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
+    m_closeHoverView = nullptr;
+    m_spreadDragCard = nullptr;
     m_stripHover = nullptr;
     m_stripPressWorkspace = nullptr;
     m_spreadReflow.snap(1.0);
@@ -2825,6 +2825,7 @@ namespace umbriel {
     m_dragSourceHeights = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
+    m_server->cursor()->refreshInteractiveCursor();
     m_cardPresentationDirty = false;
     m_gestureOpenedHere = false;
     // The focus restore that follows lands on a restored active pad.
@@ -2964,7 +2965,7 @@ namespace umbriel {
         m_dragSourceHeights = {};
         m_drop = {};
         m_dropWorkspaceGroup = nullptr;
-        m_server->cursor()->overrideCursor(nullptr);
+        m_server->cursor()->refreshInteractiveCursor();
       }
       std::erase_if(m_shortcutAssignments, [view](const ShortcutAssignment& assignment) {
         return assignment.view == view;
@@ -3033,7 +3034,7 @@ namespace umbriel {
       m_dragSourceHeights = {};
       m_drop = {};
       m_dropWorkspaceGroup = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     Workspace* workspace = view->workspace();
     OutputState* state = stateForWorkspace(workspace);
@@ -3292,7 +3293,7 @@ namespace umbriel {
       m_dragSourceHeights = {};
       m_drop = {};
       m_dropWorkspaceGroup = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     if (m_pressCard != nullptr && m_pressCard->owner == it->get()) {
       m_pressCard = nullptr;
@@ -3374,13 +3375,8 @@ namespace umbriel {
     if (view == m_closeHoverView) {
       return;
     }
-    // The cursor is ours only while we set it here, so leaving a button hands it back without clobbering a drag's.
-    if (view != nullptr) {
-      m_server->cursor()->overrideCursor("pointer");
-    } else if (m_closeHoverView != nullptr) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
     m_closeHoverView = view;
+    m_server->cursor()->refreshInteractiveCursor();
     applyProgress();
   }
 
@@ -3555,16 +3551,16 @@ namespace umbriel {
     if (m_middleScrolling) {
       m_server->gestures()->endPointerScroll(true, 0);
     }
-    if (m_middleDragging) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
+    const bool wasMiddleDragging = std::exchange(m_middleDragging, false);
     m_middlePressCard = nullptr;
     m_middleOutput = nullptr;
     m_pointerScrollButton = 0;
-    m_middleDragging = false;
     m_middlePanning = false;
     m_middleScrolling = false;
     m_middleAccum = 0;
+    if (wasMiddleDragging) {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
   }
 
   // -: input
@@ -3691,7 +3687,7 @@ namespace umbriel {
           m_spreadDragX = lx;
           m_spreadDragY = ly;
           m_stripHover = stripTileAt(lx, ly);
-          m_server->cursor()->overrideCursor("grabbing");
+          m_server->cursor()->refreshInteractiveCursor();
           wlr_scene_node_raise_to_top(&m_spreadDragCard->tree->node);
           applyProgress();
           return;
@@ -3738,7 +3734,7 @@ namespace umbriel {
         m_middleAccum = 0;
         m_middlePressX = lx;
         m_middlePressY = ly;
-        m_server->cursor()->overrideCursor("grabbing");
+        m_server->cursor()->refreshInteractiveCursor();
       }
       if (m_middlePanning) {
         if (m_middleScrolling) {
@@ -4461,7 +4457,7 @@ namespace umbriel {
     if (card->owner != nullptr && previewMetrics(*card->owner, *m_server, zoom(), metrics)) {
       layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTargetView());
     }
-    m_server->cursor()->overrideCursor("grabbing");
+    m_server->cursor()->refreshInteractiveCursor();
   }
 
   void Overview::refreshDragTarget() {
@@ -4607,7 +4603,9 @@ namespace umbriel {
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
     hideDropHint();
-    m_server->cursor()->overrideCursor(nullptr);
+    m_server->cursor()->refreshInteractiveCursor();
+    // A card drag is a drag this timer may be serving: edge auto-scroll dies with it (mirror handleDataDragEnded).
+    m_server->cursor()->handleDataDragEnded();
     if (view == nullptr || !view->mapped()) {
       settleRowsOnActiveWorkspace();
       return;

@@ -151,6 +151,18 @@ namespace umbriel {
     static double settledZoom();
     bool dragging() const { return m_dragCard != nullptr || pointerScrollPressed() || m_spreadDragCard != nullptr; }
     bool cardDragging() const { return m_dragCard != nullptr; }
+    const char* desiredCursor() const {
+      if (!m_active) {
+        return nullptr;
+      }
+      if (m_dragCard != nullptr || m_spreadDragCard != nullptr || m_middleDragging) {
+        return "grabbing";
+      }
+      if (m_closeHoverView != nullptr) {
+        return "pointer";
+      }
+      return nullptr;
+    }
     // Pointer scroll owns motion ahead of a card drag and suspends that card's edge scrolling.
     bool pointerScrollPressed() const { return m_pointerScrollButton != 0; }
     Workspace* dragScrollWorkspace(Output& output) const;
