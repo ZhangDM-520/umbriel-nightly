@@ -49,6 +49,7 @@ namespace umbriel {
     if (effects.effects) {
       reconcileEffectSelections();
     }
+    syncDragPill();
     if (effects.animation || effects.effects) {
       effectRegistry().prepare(m_renderer);
     }

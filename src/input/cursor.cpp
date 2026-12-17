@@ -12,6 +12,7 @@
 #include "output/output.h"
 #include "output/output_zoom.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -877,6 +878,12 @@ namespace umbriel {
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
     m_grabButton = 0;
+    m_touchPillId.reset();
+    if (DragPill* pill = m_server->dragPillOrNull()) {
+      pill->clearDrag();
+      // Re-sync so non-dragged slots fade back in even after a sub-threshold click-release.
+      m_server->syncDragPill();
+    }
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
       // A pad action that ran during the drag skipped this window because the pointer carried it. The pad applies its
@@ -1209,6 +1216,38 @@ namespace umbriel {
     if (Overview* overview = m_server->overview()) {
       overview->cancelNavigation();
     }
+    if (effective == 0
+        && isVertical
+        && (event->delta != 0 || event->delta_discrete != 0)
+        && isPassthrough()
+        && !m_server->sessionLocked()
+        && m_server->exclusiveKeyboardLayer() == nullptr
+        && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
+      // Sync before hit-testing so wheel events between frames cannot hit stale geometry or a destroyed `View*`.
+      m_server->syncDragPill();
+      if (DragPill* pill = m_server->dragPillOrNull();
+          pill != nullptr
+          && pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+          && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, pill->targetView())) {
+        const auto& pillCfg = config().appearance.dragPill;
+        const auto& action = eventDir == WheelDirection::Up ? pillCfg.scrollUp : pillCfg.scrollDown;
+        if (action) {
+          const Keybind bind = *action;
+          const double step =
+              event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+          double& accumulated = m_wheelAccum[0];
+          if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+            accumulated = 0.0;
+          }
+          accumulated += step;
+          while (std::abs(accumulated) >= 1.0) {
+            m_server->executeAction(bind);
+            accumulated -= std::copysign(1.0, accumulated);
+          }
+          return;
+        }
+      }
+    }
     // Arm only when a bind matches this exact direction and modifier set.
     bool armed = false;
     for (const Keybind& bind : config().keybinds) {
@@ -1447,6 +1486,11 @@ namespace umbriel {
       hit = m_server->sceneHitAt(m_cursor->x, m_cursor->y);
     }
 
+    if (DragPill* pill = m_server->dragPillOrNull()) {
+      const bool uncovered = pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+          && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, pill->targetView());
+      pill->updateHover(m_cursor->x, m_cursor->y, uncovered);
+    }
     const auto frameHit = m_server->ssdFrameAt(hit);
     View* frameView = frameHit ? frameHit->view : nullptr;
     if (m_ssdHoverView != frameView && m_ssdHoverView != nullptr && m_ssdHoverView->ssdFrame() != nullptr) {

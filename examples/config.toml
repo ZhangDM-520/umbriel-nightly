@@ -87,6 +87,19 @@ files = []
 # corner_shape = "smooth" # Or "circular" for plain circular arcs.
 
 # Blur uses a smaller radius than the built-in default.
+# [appearance.drag_pill]
+# enabled = false
+# gap = 12
+# length = 52
+# thickness = 6
+# sensitivity = 1.0
+# edges = { top = true, bottom = false, left = false, right = false }
+# double_click = "window-toggle-maximize" # "" disables it.
+# middle_click = ""
+# right_click = ""
+# scroll_up = ""
+# scroll_down = ""
+
 [appearance.blur]
 radius = 3
 
