@@ -237,6 +237,18 @@ namespace umbriel {
           m_xwayland->updatePrimaryOutput();
         }
       }
+      if (result.change.appearance) {
+        fx_renderer_set_corner_shape(
+            m_renderer,
+            config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+        );
+        for (const auto& output : m_outputs) {
+          if (wlr_scene_output* sceneOutput = output->sceneOutput(); sceneOutput != nullptr) {
+            wlr_damage_ring_add_whole(&sceneOutput->damage_ring);
+            wlr_output_schedule_frame(sceneOutput->output);
+          }
+        }
+      }
       if (systemKeymapChanged && !result.effects.input) {
         m_keyboards->applyConfig();
       }
