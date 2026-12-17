@@ -375,6 +375,7 @@ namespace umbriel {
   }
 
   void Cursor::handleOutputLayoutChange() {
+    m_lockedMotion = {};
     if (!m_placedOnOutput && !wl_list_empty(&m_server->outputLayout()->outputs)) {
       // Start on the first output's center rather than the layout origin corner.
       m_placedOnOutput = true;
@@ -981,11 +982,20 @@ namespace umbriel {
     self->handleFrame();
   }
 
+  void Cursor::sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy) {
+    const uint64_t timeUsec = static_cast<uint64_t>(timeMsec) * 1000;
+    wlr_relative_pointer_manager_v1_send_relative_motion(
+        m_server->relativePointerManager(), m_server->seat()->wlr(), timeUsec, dx, dy, unaccelDx, unaccelDy
+    );
+  }
+
   void Cursor::handleMotion(void* data) {
     auto* event = static_cast<wlr_pointer_motion_event*>(data);
     noteActivity();
     m_server->notifyInputActivity();
 
+    // Ahead of relative-pointer broadcasts, pointer constraints, and output clamping, so a barrier crossing sees the
+    // unclipped motion and its overshoot.
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       if (m_server->physicalInputDevice(&event->pointer->base)) {
         if (capture->captureMotion(
@@ -998,15 +1008,10 @@ namespace umbriel {
       }
     }
 
-    wlr_relative_pointer_manager_v1_send_relative_motion(
-        m_server->relativePointerManager(), m_server->seat()->wlr(), static_cast<uint64_t>(event->time_msec) * 1000,
-        event->delta_x, event->delta_y, event->unaccel_dx, event->unaccel_dy
-    );
+    sendRelativeMotion(event->time_msec, event->delta_x, event->delta_y, event->unaccel_dx, event->unaccel_dy);
 
-    if (m_activeConstraint != nullptr && !constraintSurfaceActive()) {
-      clearConstraint();
-    }
-    if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+    if (refreshPointerLock()) {
+      rememberHintBeforeRelativeMotion();
       return;
     }
 
@@ -1030,13 +1035,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_motion_absolute_event*>(data);
     noteActivity();
     m_server->notifyInputActivity();
-    if (m_activeConstraint != nullptr && !constraintSurfaceActive()) {
-      clearConstraint();
-    }
-    if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-      return;
-    }
-
+    const bool locked = refreshPointerLock();
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
@@ -1051,6 +1050,11 @@ namespace umbriel {
       } else if ((capture->capabilities() & 2U) != 0) {
         return;
       }
+    }
+
+    if (locked) {
+      sendLockedAbsoluteMotion(&event->pointer->base, event->time_msec, lx, ly);
+      return;
     }
 
     const double oldX = m_cursor->x;
@@ -1794,6 +1798,8 @@ namespace umbriel {
       double sx = 0;
       double sy = 0;
       wlr_surface* surface = nullptr;
+      // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
+      // drop focus instead of only base pointer focus.
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
       if (surface != nullptr) {
         const uint32_t timeMsec = monotonicMsec();
@@ -1811,6 +1817,7 @@ namespace umbriel {
       updateDropTarget();
       return;
     }
+    // A held button keeps an implicit grab in the coordinate space of its press.
     if (!isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }
