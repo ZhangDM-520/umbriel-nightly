@@ -6,9 +6,11 @@
 #include <string_view>
 #include <sys/types.h>
 #include <unordered_map>
+#include <vector>
 #include <wayland-server-core.h>
 
 struct wl_display;
+struct wl_event_source;
 struct wlr_xdg_activation_token_v1;
 struct wlr_xdg_activation_v1;
 
@@ -44,11 +46,18 @@ namespace umbriel {
     bool registerLaunchProcess(const std::string& tokenName, int socket);
     // A launch the IPC client started for itself ends its placement claim.
     void completeIpcLaunch(std::string_view tokenName, pid_t pid);
+    bool hasPendingLaunch() const;
 
   private:
     struct StartupWindow;
     void clearStartupWindow(wl_client* client);
     bool claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token, bool fallback = false);
+    struct TokenWatch;
+    wlr_xdg_activation_token_v1* launcherScratchpadToken(const std::string& name) const;
+    void clearPendingFeedback(TokenWatch& watch);
+    void scheduleFeedbackTimer() const;
+    void notifyCursor() const;
+    static int onFeedbackTimer(void* data);
     static void onRequestActivate(wl_listener* listener, void* data);
     static void onNewToken(wl_listener* listener, void* data);
     static void onTokenDestroy(wl_listener* listener, void* data);
@@ -59,6 +68,8 @@ namespace umbriel {
     uint64_t m_nextSuccessorId = 0;
     wl_listener m_requestActivate{};
     wl_listener m_newToken{};
+    wl_event_source* m_feedbackTimer = nullptr;
+    std::vector<TokenWatch*> m_pendingFeedback;
   };
 
 } // namespace umbriel
