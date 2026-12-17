@@ -215,6 +215,14 @@ namespace umbriel {
         add(*corner.action);
       }
     }
+    const auto& titleBar = config.appearance.titleBar;
+    for (const auto* action :
+         {&titleBar.doubleClick, &titleBar.middleClick, &titleBar.rightClick, &titleBar.scrollUp,
+          &titleBar.scrollDown}) {
+      if (*action) {
+        add(**action);
+      }
+    }
     std::ranges::sort(roots);
     roots.erase(std::ranges::unique(roots).begin(), roots.end());
     return roots;

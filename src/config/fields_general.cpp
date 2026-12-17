@@ -125,7 +125,21 @@ namespace umbriel {
         }
       };
       if (defaultAction.empty()) {
-        return registry::custom<T>(name, registry::KeyDescription("string").withFormat("action"), std::move(reader));
+        auto defaultJson = [member](const T& defaults) -> nlohmann::ordered_json {
+          const auto& bind = defaults.*member;
+          if (!bind) {
+            return nullptr;
+          }
+          for (const ActionSpec& spec : actionSpecs()) {
+            if (spec.action == bind->action) {
+              return std::string(spec.name);
+            }
+          }
+          return nullptr;
+        };
+        return registry::custom<T>(
+            name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)
+        );
       }
       return registry::custom<T>(
           name, registry::KeyDescription("string").withFormat("action"), std::move(reader),
@@ -188,6 +202,11 @@ namespace umbriel {
               },
               [](const A::TitleBar& defaults) { return titleBarButtonsJson(defaults.buttons); }
           ),
+          optionalActionField("double_click", &A::TitleBar::doubleClick),
+          optionalActionField("middle_click", &A::TitleBar::middleClick),
+          optionalActionField("right_click", &A::TitleBar::rightClick),
+          optionalActionField("scroll_up", &A::TitleBar::scrollUp),
+          optionalActionField("scroll_down", &A::TitleBar::scrollDown),
       };
       static const registry::Fields<A::Blur> blur{
           boolean("enabled", &A::Blur::enabled),
