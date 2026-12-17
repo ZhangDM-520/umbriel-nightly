@@ -14,7 +14,17 @@ extern "C" {
 
 namespace umbriel {
   namespace {
-    constexpr float kCornerMaskAlpha = 0.5F;
+    constexpr float kCornerMaskShade = 0.5F;
+
+    void cornerMaskColor(const std::array<float, 4>& unfocused, float alpha, float out[4]) {
+      const std::array<float, 4> shaded{
+          unfocused[0] * kCornerMaskShade,
+          unfocused[1] * kCornerMaskShade,
+          unfocused[2] * kCornerMaskShade,
+          unfocused[3],
+      };
+      premultiplied(out, shaded, alpha);
+    }
   } // namespace
 
   // Borders
@@ -23,7 +33,7 @@ namespace umbriel {
       return;
     }
     float maskColor[4];
-    premultiplied(maskColor, m_borderColors.unfocused, kCornerMaskAlpha);
+    cornerMaskColor(m_borderColors.unfocused, 1.0F, maskColor);
     m_cornerMask = wlr_scene_rect_create(parent, 0, 0, maskColor);
     wlr_scene_node_lower_to_bottom(&m_cornerMask->node);
     wlr_scene_node_set_enabled(&m_cornerMask->node, false);
@@ -117,7 +127,7 @@ namespace umbriel {
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
     if (m_cornerMask != nullptr) {
       float maskColor[4];
-      premultiplied(maskColor, m_borderColors.unfocused, kCornerMaskAlpha * alpha);
+      cornerMaskColor(m_borderColors.unfocused, alpha, maskColor);
       wlr_scene_rect_set_color(m_cornerMask, maskColor);
     }
   }
