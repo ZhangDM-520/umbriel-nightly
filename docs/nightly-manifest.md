@@ -108,7 +108,7 @@ Falsification, honestly reported: the drag half is pinned by `scratchpad/drag_pa
 
 ### C19 — 25 × 5, `src/overview/overview.cpp`
 
-The pad-card alpha and the cached card layout are orthogonal. The card keeps `presentedOpacity = card.transient ? cardOpacity : view->presentedOpacity() * cardOpacity` (and writes `card.transient->opacity`), and the layout cache keys on that same `presentedOpacity`, so a fade invalidates the cache as it should. `finishAnimation` keeps the nightly's `applyProgress()` / `dropTransientCards()` / `commitOverviewDismissal()` sequence.
+The cached card layout keys on `view->presentedOpacity() * cardOpacity`, so live fades invalidate the cache as they change. Keep that opacity alongside the adaptive title-bar presentation update; the retired scratchpad transient-card lifecycle is not a retained nightly member.
 
 ### C20 — launcher activation and fractional-scale harness support
 
