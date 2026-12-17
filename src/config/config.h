@@ -606,6 +606,7 @@ namespace umbriel {
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
+    std::optional<bool> titleBarIsOverlay;
     // Overrides [appearance.title_bar] buttons, read from the title outward.
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
     // Overrides the remaining [appearance.title_bar] fields for windows this rule matches.
@@ -709,6 +710,7 @@ namespace umbriel {
           && blurIgnoreAlpha == other.blurIgnoreAlpha
           && blurOptimized == other.blurOptimized
           && titleBar == other.titleBar
+          && titleBarIsOverlay == other.titleBarIsOverlay
           && titleBarButtons == other.titleBarButtons
           && titleBarHeight == other.titleBarHeight
           && titleBarFont == other.titleBarFont
@@ -789,6 +791,7 @@ namespace umbriel {
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
+    std::optional<bool> titleBarIsOverlay;
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
     std::optional<int> titleBarHeight;
     std::optional<std::string> titleBarFont;

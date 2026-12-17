@@ -34,7 +34,9 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  int View::titleBarHeight() const {
+  int View::titleBarHeight() const { return m_titleBarIsOverlay ? 0 : titleBarVisualHeight(); }
+
+  int View::titleBarVisualHeight() const {
     if (!wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode))
         || scheduledFullscreen()
         || (m_tiled && m_workspace != nullptr && m_workspace->inTabGroup(this))) {
@@ -106,12 +108,18 @@ namespace umbriel {
     if (!m_mapped) {
       return;
     }
-    const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
-    if (previousHeight != titleBarHeight()) {
+    const int previousReservedHeight = m_ssdFrame != nullptr ? m_ssdFrame->reservedHeight() : 0;
+    const int previousVisualHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarVisualHeight() : 0;
+    const bool previousOverlay = m_ssdFrame != nullptr && m_ssdFrame->titleBarIsOverlay();
+    if (previousReservedHeight != titleBarHeight()) {
       placementFactsChanged();
+    }
+    if (previousReservedHeight != titleBarHeight()
+        || previousVisualHeight != titleBarVisualHeight()
+        || previousOverlay != m_titleBarIsOverlay) {
       m_server->scheduleIpcWindowsEvent();
     }
-    if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
+    if ((titleBarVisualHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
       m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
     }
     if (m_ssdFrame == nullptr) {
@@ -594,7 +602,8 @@ namespace umbriel {
         .contentHeight = contentHeight,
         .borderInset = borderInset(),
         .cornerRadius = m_maximizedToEdges ? 0 : decorationCornerRadius(),
-        .titleBarHeight = titleBarHeight(),
+        .titleBarHeight = titleBarVisualHeight(),
+        .titleBarIsOverlay = m_titleBarIsOverlay,
         .scale = output != nullptr ? output->wlr()->scale : 1.0F,
         .suppressed = !m_mapped || scheduledFullscreen() || currentFullscreen(),
     };
