@@ -62,7 +62,7 @@ The 2026-12-17 manifest tracks 25 fork members and two upstream PRs on upstream 
 - `fix/mixed-directional-focus` at `ca74e4bc4a8f38698e621fed7afffc910cd8411c`
 - `fix/overview-card-drag-navigation` at `3eca7944849398e94eba28068da3c762d8d42671`
 - `fix/tiled-release-stacking` at `09c8c67ff63012fde10aac7a8af25a1fe1b0099c`
-- `feat/tiled-corner-mask` at `9b9cebbb0d3b88df574187743571db72bd485492`
+- `feat/tiled-corner-mask` at `a238e48cd5fcc5c189514f6fd583f900697d75b6`
 - `feat/titlebar-action-gestures` at `18f1999ee0dd5816f64d7ce67509fbfcb35c885f`
 - `fix/declarative-cursor-resolution` at `b521fd310e52d1da098fabd5a2ecd7445d9f9a52`
 - `fix/overview-floating-overhang-fade` at `59b3eab2d87ce12128fd19c5450378e93144880d`
