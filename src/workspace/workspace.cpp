@@ -5,6 +5,7 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"
+#include "layout/attached_edges.h"
 #include "layout/dwindle.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
@@ -1581,8 +1582,43 @@ namespace umbriel {
     // border, struts, and the usable area.
     for (View* view : m_views) {
       if (view != nullptr && !view->tiled()) {
+        view->setAttachedEdges(WLR_EDGE_NONE);
         view->refitFloatingMaximized();
         view->refitFloatingRegion();
+      }
+    }
+    if (m_layoutMode == LayoutMode::Stacking) {
+      for (View* view : m_views) {
+        if (view != nullptr) {
+          view->setAttachedEdges(WLR_EDGE_NONE);
+        }
+      }
+    } else {
+      std::vector<View*> tiledViews;
+      std::vector<wlr_box> tileBoxes;
+      for (View* view : m_views) {
+        if (view == nullptr || !view->tiled()) {
+          continue;
+        }
+        if (!view->mapped()
+            || view->scheduledFullscreen()
+            || view->maximizedToEdges()
+            || m_layout->columnOf(view) < 0) {
+          view->setAttachedEdges(WLR_EDGE_NONE);
+          continue;
+        }
+        tiledViews.push_back(view);
+        wlr_box outer = m_layout->targetBox(view);
+        const int border = view->borderInset();
+        outer.x -= border;
+        outer.y -= border;
+        outer.width += 2 * border;
+        outer.height += 2 * border;
+        tileBoxes.push_back(outer);
+      }
+      const std::vector<std::uint32_t> attached = computeAttachedEdges(tileBoxes);
+      for (std::size_t i = 0; i < tiledViews.size(); ++i) {
+        tiledViews[i]->setAttachedEdges(attached[i]);
       }
     }
     // The map-time IPC event can fire before this arrange runs, leaving the previous window positions in the listing.
@@ -1771,8 +1807,10 @@ namespace umbriel {
       }
 
       if (m_layout->columnOf(view) < 0) {
-        // Floating (non-fullscreen): clip + enable against the home output.
-        if (usableChanged) {
+        // Floating (non-fullscreen): clip + enable against the home output. The pointer owns a window it carries, so
+        // an arrange that follows a pad show, hide or output move leaves it where the drag put it.
+        Cursor* cursor = m_group->server()->cursor();
+        if (usableChanged && (cursor == nullptr || !cursor->isDraggingView(view))) {
           view->clampFloatingPosition();
         }
         syncViewPresentation(view);
@@ -2517,6 +2555,31 @@ namespace umbriel {
       return cycleFocusTarget(direction);
     }
     return preferRecentPeer(scrollingVertical() ? focusAlongStrip(direction) : focusWithinLane(direction));
+  }
+
+  View* Workspace::directionalFocusTarget(bool horizontal, int direction) {
+    flushArrange();
+    if (m_focusedView == nullptr) {
+      return nullptr;
+    }
+    const auto target = [](View* view) {
+      const wlr_box box = view->targetBox();
+      return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
+    };
+    std::vector<LayoutTarget> candidates;
+    candidates.reserve(m_views.size());
+    for (View* view : m_views) {
+      if (view == m_focusedView
+          || !view->mapped()
+          || view->minimized()
+          || view->attached()
+          || view->tabHidden()
+          || !view->inputDelegate()->acceptsKeyboardFocus()) {
+        continue;
+      }
+      candidates.push_back(target(view));
+    }
+    return spatialFocusNeighbor(target(m_focusedView), candidates, horizontal, direction);
   }
 
   View* Workspace::focusFirstColumn() const {
@@ -3511,6 +3574,7 @@ namespace umbriel {
 
   void Workspace::applyLayoutConfig(ResolvedLayoutConfig layoutConfig) {
     const bool centerFocusedChanged = m_layoutConfig.scrolling.centerFocused != layoutConfig.scrolling.centerFocused;
+    const bool underfullStripChanged = m_layoutConfig.scrolling.underfullStrip != layoutConfig.scrolling.underfullStrip;
     const bool strutsChanged = m_layoutConfig.struts != layoutConfig.struts;
     const bool directionChanged = m_layoutConfig.scrolling.direction != layoutConfig.scrolling.direction;
     // When moving to/from scrolling, the current extents are remembered/restored.
@@ -3528,7 +3592,10 @@ namespace umbriel {
       m_layout->setConstraints(&viewLayoutConstraints);
       if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
         const int focusedColumn = m_focusedView != nullptr ? scrolling->columnOf(m_focusedView) : -1;
-        const bool reconcile = centerFocusedChanged || strutsChanged || directionChanged;
+        const bool reconcile = centerFocusedChanged
+            || strutsChanged
+            || directionChanged
+            || (underfullStripChanged && scrolling->isUnderfull(scrollViewportExtent()));
         if (reconcile && focusedColumn >= 0) {
           scrolling->reconcileFocusedColumn(focusedColumn, scrollViewportExtent());
         } else if (reconcile) {

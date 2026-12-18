@@ -47,6 +47,7 @@ enabled = true
 curve = "spring:1,800"
 dim = 0.8
 blur = false
+blur_strength = 1.0
 
 [animation.dialogs]
 enabled = true
@@ -76,22 +77,22 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 
 ## Event tables
 
-| Table                          | Additional fields                                                   | Transition                                                 |
-| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `[animation.windows_in]`       | `style`, `scale`                                                    | Window opening                                             |
-| `[animation.windows_out]`      | `style`, `scale`                                                    | Window closing                                             |
-| `[animation.windows_minimize]` | `scale`, and no `effect`                                            | Floating window minimizing and restoring                   |
-| `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore       |
-| `[animation.windows_resize]`   | none, and no `effect`                                               | Size during the same changes                               |
-| `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
-| `[animation.workspaces]`       | `style`                                                             | Workspace switching                                        |
-| `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
-| `[animation.scratchpad]`       | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
-| `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
-| `[animation.border]`           | none                                                                | Focus-border color                                         |
-| `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                   |
-| `[animation.layers]`           | none                                                                | Layer-shell map and unmap                                  |
-| `[animation.windows_drag]`     | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                               |
+| Table                          | Additional fields                                                   | Transition                                                                     |
+| ------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `[animation.windows_in]`       | `style`, `scale`                                                    | Window opening                                                                 |
+| `[animation.windows_out]`      | `style`, `scale`                                                    | Window closing                                                                 |
+| `[animation.windows_minimize]` | `scale`, and no `effect`                                            | Floating window minimizing and restoring                                       |
+| `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore                           |
+| `[animation.windows_resize]`   | `physics`, and no `effect`                                          | Size during the same changes                                                   |
+| `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur                         |
+| `[animation.workspaces]`       | `style`                                                             | Workspace switching                                                            |
+| `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement                              |
+| `[animation.scratchpad]`       | `dim`, `blur`, `blur_strength`                                      | Scratchpad show and hide, a window leaving for its workspace, and its backdrop |
+| `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it                     |
+| `[animation.border]`           | none                                                                | Focus-border color                                                             |
+| `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                                       |
+| `[animation.layers]`           | none                                                                | Layer-shell map and unmap                                                      |
+| `[animation.windows_drag]`     | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                                                   |
 
 `windows_minimize` fades a minimizing floating window out while it shrinks to `scale` toward the bottom center of its output's usable area; `scale = 1.0` fades without shrinking. A restore plays the same timeline back from wherever the window is drawn. The window's state changes at once: it reports `minimized` and takes no input while it is still fading.
 
@@ -105,7 +106,9 @@ When a tiled window closes while `windows_out` is disabled, its last frame stays
 
 `animation.overview.workspace_curve` controls filmstrip movement after wheel, keyboard, and touchpad navigation. A released touchpad gesture keeps the speed the fingers had when its curve is a spring: `[animation.workspaces]` for the workspace switch, `[animation.overview]` for the overview and spread open and close, and `workspace_curve` for the filmstrip. Any other curve starts from rest.
 
-Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled.
+Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled, and `blur_strength` scales that blur from 0.0 to 1.0, where 1.0 is the renderer's base strength. The fade moves blur alpha alone, so strength holds steady through a show or hide unless you set it yourself.
+
+A window leaving a scratchpad for a workspace fades in there over the same curve that hid it, starting transparent even when the pad was on screen. A silent move to a workspace that is not active, and a restore that an output loss or a removed `[[scratchpad]]` performs, show the window at full opacity instead.
 
 Dialogs `dim` works the same way: it is the opacity, 0.0 to 1.0 and `0.3` by default, of the black shade over a window while a modal dialog is attached to it (see [Dialogs](window-states.md#dialogs)). The shade fades in when the dialog attaches and out when it leaves, and stays without a fade when animation is disabled.
 
@@ -199,7 +202,7 @@ Adjust `/usr` for the package prefix. Defining your own preset, the shader inter
 
 ### Targets
 
-`windows_in`, `windows_out`, `windows_move`, and `dim_unfocused` process the window and its subsurfaces as one target; `border` processes the ring alone. `scratchpad` covers the window's show and hide fade and the dim and blur backdrops. `layers` covers a layer-shell surface's own tree. `workspaces` and `overview` process whole workspace or overview trees, so they see the results of inner effects. Effects composite descendants before ancestors.
+`windows_in`, `windows_out`, `windows_move`, and `dim_unfocused` process the window and its subsurfaces as one target; `border` processes the ring alone. `scratchpad` covers the window's show and hide fade, the fade of a window leaving the pad for its workspace, and the dim and blur backdrops. `layers` covers a layer-shell surface's own tree. `workspaces` and `overview` process whole workspace or overview trees, so they see the results of inner effects. Effects composite descendants before ancestors.
 
 ## Drag physics
 
@@ -228,6 +231,8 @@ The tuning keys shape the sheet; out-of-range values are clamped to their range 
 | `settle_after_pause_s` | 0.25    | 0.1 to 5.0     | Rendering pause after which the sheet snaps back to rest. Ordinary frames never trigger it at any refresh rate. |
 
 Only the window's own content deforms; its drop shadow follows that deformation within the window's shadow bounds. Re-grabbing a window while it settles continues its motion. Under the default `popin` style, or under `zoom`, the closing snapshot's clip grows by the deformation margin, so a client-side decoration extending past the window's geometry can remain visible within that margin while the snapshot fades.
+
+Setting `physics = true` under `[animation.windows_resize]` (default `false`) applies the same elastic sheet to floating pointer resizes (tiled resizes stay rigid). It pins the opposite corner on a corner grab or the midpoint of the opposite edge on a straight-edge grab, loads the sheet from each committed size step of the window so the dragged edge trails the growth and relaxes after release, shares the tuning keys under `[animation.windows_drag]`, and runs whenever `[animation] enabled` is true—even if `[animation.windows_resize] enabled = false` (which governs layout-driven size animations).
 
 ## Workspace reveal
 

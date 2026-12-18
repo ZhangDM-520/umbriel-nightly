@@ -15,6 +15,7 @@
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
 #include "server/ipc.h"
+#include "scene/drag_pill.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -691,6 +692,9 @@ namespace umbriel {
     }
     const bool hadRuntimeEffect = output->screenEffectSlot().runtimeSelector.has_value();
     m_overview->onOutputRemoved(output);
+    if (m_dragPill != nullptr) {
+      m_dragPill->onOutputRemoved(output);
+    }
     m_gestures->cancelForOutput(output);
     if (!m_cursor->isPassthrough()) {
       m_cursor->resetMode();

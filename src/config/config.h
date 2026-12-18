@@ -38,6 +38,9 @@ namespace umbriel {
 
   enum class TitleBarButtonGlyph : uint8_t { Always, Hover, Never };
 
+  // Where a title bar takes its fill from: the palette, the window's own top edge, or the average of that edge.
+  enum class TitleBarColorSource : uint8_t { Fixed, Window, Average };
+
   enum class ModifierKey {
     Super,
     Alt,
@@ -59,6 +62,14 @@ namespace umbriel {
   enum class ClientMaximize : uint8_t {
     Column,
     Edges,
+  };
+
+  // Initial placement for a newly mapped floating window (new_floating_placement).
+  enum class NewFloatingPlacement : uint8_t {
+    Center,
+    Cursor,
+    Random,
+    Remaining,
   };
 
   // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
@@ -109,6 +120,12 @@ namespace umbriel {
     Shrink,
   };
 
+  // Curve used for rounded corners across surfaces, borders, shadows, and effects.
+  enum class CornerShape : uint8_t {
+    Smooth,
+    Circular,
+  };
+
   struct AccelProfile {
     enum class Kind {
       Flat,
@@ -128,9 +145,11 @@ namespace umbriel {
     std::optional<std::vector<double>> extentPresets;
     std::optional<FullscreenExitScope> newExitsFullscreen;
     std::optional<ClientMaximize> clientMaximize;
+    std::optional<NewFloatingPlacement> newFloatingPlacement;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       std::optional<bool> centerUnderfullStrip;
+      std::optional<UnderfullStripAlign> underfullStripAlign;
       std::optional<CenterFocusedColumn> centerFocused;
       std::optional<bool> centerOnOverviewSelect;
       bool operator==(const Scrolling&) const = default;
@@ -232,9 +251,10 @@ namespace umbriel {
     std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
     FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
     ClientMaximize clientMaximize = ClientMaximize::Column;
+    NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
-      bool centerUnderfullStrip = true;
+      UnderfullStripAlign underfullStrip = UnderfullStripAlign::Center;
       CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
       bool centerOnOverviewSelect = false;
       // Axis-agnostic layout state is preserved when config reload changes direction.
@@ -423,6 +443,10 @@ namespace umbriel {
     std::optional<OutputMode> mode;
     std::optional<std::array<int, 2>> position;
     std::optional<double> scale;
+    // Scale clients are asked to render at; the compositor samples the larger
+    // buffers down to the `scale` raster. Unset follows the logical scale.
+    std::optional<double> renderScale;
+    bool supersampleFullscreen = false;
     std::optional<int> transform;
     VrrMode vrr = VrrMode::Disabled;
     bool focusAtStartup = false;
@@ -471,6 +495,7 @@ namespace umbriel {
       struct Scrolling {
         // Initial strip-axis extent inherited by workspaces on this output.
         std::optional<double> defaultExtentFraction;
+        std::optional<UnderfullStripAlign> underfullStripAlign;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       bool operator==(const Layout&) const = default;
@@ -597,6 +622,10 @@ namespace umbriel {
     // Overrides the client's tearing-control hint. Omitted follows the hint,
     // true forces async preference, and false vetoes it.
     std::optional<bool> allowTearing;
+    // Overrides whether the window renders at its output's render_scale.
+    // Omitted follows the output's fullscreen policy and skips game and video
+    // content; true and false decide outright.
+    std::optional<bool> supersample;
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
     std::optional<double> opacity; // 0.0-1.0
@@ -606,6 +635,7 @@ namespace umbriel {
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
+    std::optional<bool> titleBarIsOverlay;
     // Overrides [appearance.title_bar] buttons, read from the title outward.
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
     // Overrides the remaining [appearance.title_bar] fields for windows this rule matches.
@@ -621,6 +651,8 @@ namespace umbriel {
     std::optional<int> titleBarButtonGlyphSize;
     std::optional<double> titleBarButtonGlyphStroke;
     std::optional<bool> titleBarButtonBackground;
+    // Overrides [appearance.title_bar] color_source for windows this rule matches.
+    std::optional<TitleBarColorSource> titleBarColorSource;
     // Overrides [colors.border] for windows this rule matches.
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
@@ -698,6 +730,7 @@ namespace umbriel {
           && allowShortcutsInhibit == other.allowShortcutsInhibit
           && backgroundRender == other.backgroundRender
           && blockCapture == other.blockCapture
+          && supersample == other.supersample
           && vrr == other.vrr
           && allowTearing == other.allowTearing
           && hdr == other.hdr
@@ -709,6 +742,7 @@ namespace umbriel {
           && blurIgnoreAlpha == other.blurIgnoreAlpha
           && blurOptimized == other.blurOptimized
           && titleBar == other.titleBar
+          && titleBarIsOverlay == other.titleBarIsOverlay
           && titleBarButtons == other.titleBarButtons
           && titleBarHeight == other.titleBarHeight
           && titleBarFont == other.titleBarFont
@@ -722,6 +756,7 @@ namespace umbriel {
           && titleBarButtonGlyphSize == other.titleBarButtonGlyphSize
           && titleBarButtonGlyphStroke == other.titleBarButtonGlyphStroke
           && titleBarButtonBackground == other.titleBarButtonBackground
+          && titleBarColorSource == other.titleBarColorSource
           && borderColorFocused == other.borderColorFocused
           && borderColorUnfocused == other.borderColorUnfocused
           && borderColorOuter == other.borderColorOuter
@@ -780,6 +815,7 @@ namespace umbriel {
     std::optional<bool> blockCapture;
     std::optional<VrrMode> vrr;
     std::optional<bool> allowTearing;
+    std::optional<bool> supersample;
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
     std::optional<double> opacity;
@@ -789,6 +825,7 @@ namespace umbriel {
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
+    std::optional<bool> titleBarIsOverlay;
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
     std::optional<int> titleBarHeight;
     std::optional<std::string> titleBarFont;
@@ -802,6 +839,7 @@ namespace umbriel {
     std::optional<int> titleBarButtonGlyphSize;
     std::optional<double> titleBarButtonGlyphStroke;
     std::optional<bool> titleBarButtonBackground;
+    std::optional<TitleBarColorSource> titleBarColorSource;
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
     std::optional<std::array<float, 4>> borderColorOuter;
@@ -846,6 +884,9 @@ namespace umbriel {
     std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    // Render at the output's render_scale (true) or at its scale (false).
+    // Omitted supersamples every layer surface.
+    std::optional<bool> supersample;
     std::optional<bool> blockCapture;
 
     // See WindowRule: the regexes are derived from the patterns.
@@ -858,6 +899,7 @@ namespace umbriel {
           && dimBehind == other.dimBehind
           && ignoreAlpha == other.ignoreAlpha
           && optimized == other.optimized
+          && supersample == other.supersample
           && blockCapture == other.blockCapture;
     }
   };
@@ -868,6 +910,7 @@ namespace umbriel {
     std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    std::optional<bool> supersample;
     std::optional<bool> blockCapture;
     bool operator==(const ResolvedLayerRule&) const = default;
   };
@@ -974,8 +1017,31 @@ namespace umbriel {
         int buttonGlyphSize = -1;
         double buttonGlyphStroke = -1.0;
         bool buttonBackground = true;
+        // "window" paints the bar with the top strip of the window's own content instead of the palette color, and
+        // "average" paints it with that strip's mean color; the palette stays underneath as the fallback.
+        TitleBarColorSource colorSource = TitleBarColorSource::Fixed;
+        // How many logical pixels of the window's top edge that strip takes. The bar stretches them over its whole
+        // height, so a thinner strip reads as one flat color and a thicker one keeps more of the window's own detail.
+        int colorSourceHeight = 1;
+        // Dark edge under the title and the symbols, on any bar color, in every color_source.
+        bool titleShadow = true;
+        // Reverse the title, and a symbol on the bar or on its button color, to black or white when it would sink into
+        // what is behind it.
+        bool titleContrast = true;
+        // "window" mirrors the edge instead of reading it, so it has no color to judge against. This samples the edge
+        // once per change, trading a readback for a title and symbols that can reverse. No effect on the other sources.
+        bool titleContrastSample = false;
         // Read from the title outward: the last one sits at the bar's edge.
         std::vector<TitleBarButton> buttons{TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close};
+        std::optional<Keybind> doubleClick = [] {
+          Keybind bind;
+          bind.action = KeybindAction::ToggleMaximize;
+          return bind;
+        }();
+        std::optional<Keybind> middleClick;
+        std::optional<Keybind> rightClick;
+        std::optional<Keybind> scrollUp;
+        std::optional<Keybind> scrollDown;
         TitleBarButtonGeometry buttonGeometry() const {
           return {.size = buttonSize, .gap = buttonGap, .padding = buttonPadding};
         }
@@ -984,6 +1050,7 @@ namespace umbriel {
       int borderWidth = 2;
       int outerBorderWidth = 0;
       int cornerRadius = 10;
+      CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with
       // rule or client transparency shows the desktop instead.
@@ -1038,6 +1105,31 @@ namespace umbriel {
         TabOverflow overflow = TabOverflow::Scroll;
         bool operator==(const TabBar&) const = default;
       } tabBar;
+      struct DragPill {
+        bool enabled = false;
+        int gap = 12;
+        int length = 52;
+        int thickness = 6;
+        double opacity = 0.3;
+        double sensitivity = 1.0;
+        struct Edges {
+          bool top = true;
+          bool bottom = false;
+          bool left = false;
+          bool right = false;
+          bool operator==(const Edges&) const = default;
+        } edges;
+        std::optional<Keybind> doubleClick = [] {
+          Keybind bind;
+          bind.action = KeybindAction::ToggleMaximize;
+          return bind;
+        }();
+        std::optional<Keybind> middleClick;
+        std::optional<Keybind> rightClick;
+        std::optional<Keybind> scrollUp;
+        std::optional<Keybind> scrollDown;
+        bool operator==(const DragPill&) const = default;
+      } dragPill;
       bool preferNoCsd = true;
 
       int totalBorderWidth() const { return borderWidth + outerBorderWidth; }
@@ -1088,6 +1180,8 @@ namespace umbriel {
         bool enabled = true;
         int durationMs = 250;
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 900.0}};
+        // Deform a floating window like an elastic sheet during pointer resizes.
+        bool physics = false;
         bool operator==(const WindowsResize&) const = default;
       } windowsResize;
 
@@ -1119,6 +1213,8 @@ namespace umbriel {
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 800.0}};
         double dim = 0.8;
         bool blur = false;
+        // Backdrop blur strength, 0.0-1.0.
+        double blurStrength = 1.0;
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
 
@@ -1284,9 +1380,11 @@ namespace umbriel {
       std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
       FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
       ClientMaximize clientMaximize = ClientMaximize::Column;
+      NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;
+        std::optional<UnderfullStripAlign> underfullStripAlign;
         CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
         // Center the column picked in the overview on close, like column-center, whatever centerFocused says.
         bool centerOnOverviewSelect = false;
@@ -1504,6 +1602,8 @@ namespace umbriel {
         int hideTimeoutMs = 0;
         // Hide the cursor while the touchscreen is used; pointer activity restores it.
         bool hideOnTouch = true;
+        // Show the "wait" cursor while a launched application's window is pending.
+        bool feedbackOnLaunch = false;
         bool operator==(const Cursor&) const = default;
       } cursor;
 

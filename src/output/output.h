@@ -8,6 +8,7 @@
 #include "output/hdr_metadata.h"
 #include "output/hdr_transition.h"
 #include "output/page_flip_retry.h"
+#include "output/scanout_surface.h"
 #include "output/vrr_transition.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
@@ -29,6 +30,7 @@ struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
 struct wlr_scene_output;
+struct wlr_scene_surface_scale;
 struct wlr_scene_optimized_blur;
 struct wlr_scene_tree;
 struct wlr_surface;
@@ -168,6 +170,16 @@ namespace umbriel {
     int configuredBitDepth() const;
     const std::string& bitDepthFallbackReason() const { return m_bitDepthFallbackReason; }
     bool configuredDirectScanoutEnabled() const;
+    // The configured render scale: the rule's render_scale, or the logical
+    // scale when it is unset. Reported by IPC and logs, which
+    // want the configured value rather than the hint's floor.
+    double clientRenderScale() const;
+    // The scale hint for `surface`: the configured render scale, or the logical
+    // scale for windows that skip the supersample (see View::supersampled),
+    // with the neutral 1.0 floor applied while render_scale is unset. Layer
+    // surfaces follow the output unless a `supersample` layer rule opts them
+    // out; other surfaces outside a window always follow it.
+    wlr_scene_surface_scale surfaceRenderScale(wlr_surface* surface) const;
     bool configuredTearingAllowed() const;
     // Whether a workspace step wraps around the ends of this output's inventory.
     bool configuredCyclicWorkspaces() const;
@@ -194,6 +206,7 @@ namespace umbriel {
       Output& m_output;
       wlr_buffer* m_buffer = nullptr;
       DirectScanoutState m_state;
+      ScanoutSurface m_surface;
       wl_listener m_commit{};
     };
     bool tearingEligible(View* view) const;
@@ -273,7 +286,7 @@ namespace umbriel {
     void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
     void armFrameRetry();
     void armScratchRetirementIdle();
-    DirectScanoutState builtDirectScanout() const;
+    DirectScanoutState builtDirectScanout(ScanoutSurface& candidate) const;
     void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
     void armEffectFrame(uint64_t nowMsec);
     bool liveUniformsPending() const;
@@ -366,6 +379,7 @@ namespace umbriel {
     bool m_scratchRetirementPending = false;
     wl_event_source* m_scratchRetirementIdle = nullptr;
     DirectScanoutTracker m_directScanout;
+    ScanoutSurface m_scanoutSurface;
     uint64_t m_lastEffectFrameMsec = 0;
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;

@@ -17,15 +17,30 @@
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
-static double get_surface_preferred_buffer_scale(struct wlr_surface* surface) {
-  double scale = 1;
+void wlr_scene_notify_surface_scale(
+    struct wlr_scene* scene, struct wlr_surface* surface, struct wlr_output* fallback_output
+) {
+  if (scene->preferred_scale_provider == NULL) {
+    return;
+  }
+  double scale = 0;
   struct wlr_surface_output* surface_output;
   wl_list_for_each(surface_output, &surface->current_outputs, link) {
-    if (surface_output->output->scale > scale) {
-      scale = surface_output->output->scale;
+    const double outputScale =
+        scene->preferred_scale_provider(surface_output->output, surface, scene->preferred_scale_provider_data).hint;
+    // A provider answer of 0 or below excludes the output: a capture mirror's
+    // synthetic output shares the surface but must not drive its hints. A
+    // render scale below 1 is legal and must survive the max.
+    if (outputScale > scale) {
+      scale = outputScale;
     }
   }
-  return scale;
+  if (scale <= 0 && fallback_output != NULL) {
+    scale = scene->preferred_scale_provider(fallback_output, surface, scene->preferred_scale_provider_data).hint;
+  }
+  scale = scale > 0 ? scale : 1;
+  wlr_fractional_scale_v1_notify_scale(surface, scale);
+  wlr_surface_set_preferred_buffer_scale(surface, ceil(scale));
 }
 
 // Output used for frame pacing (surface frame callbacks, presentation
@@ -144,9 +159,7 @@ static void handle_scene_buffer_outputs_update(struct wl_listener* listener, voi
     wlr_surface_send_enter(surface->surface, event->active[i]->output);
   }
 
-  double scale = get_surface_preferred_buffer_scale(surface->surface);
-  wlr_fractional_scale_v1_notify_scale(surface->surface, scale);
-  wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
+  wlr_scene_notify_surface_scale(scene, surface->surface, NULL);
 
   if (scene->color_manager_v1 != NULL) {
     struct wlr_image_description_v1_data img_desc = {0};
@@ -221,6 +234,27 @@ static void scene_buffer_unmark_client_buffer(struct wlr_scene_buffer* scene_buf
   // If the buffer was a single-pixel buffer where we cached its color
   // then it won't have been marked as damage-allowed.
   if (buffer->n_ignore_locks > 0) {
+    buffer->n_ignore_locks--;
+  }
+}
+
+struct wlr_client_buffer* umbrielfx_scene_buffer_ignore_client_lock(struct wlr_buffer* buffer) {
+  if (buffer == NULL) {
+    return NULL;
+  }
+  struct wlr_client_buffer* client = wlr_client_buffer_get(buffer);
+  // The wrapper's own impl is the client-buffer one; the single-pixel check needs the source the client committed,
+  // and a wrapper can carry none. Same shape as scene_surface_set_buffer() below.
+  if (client == NULL
+      || (client->source != NULL && wlr_single_pixel_buffer_v1_try_from_buffer(client->source) != NULL)) {
+    return NULL;
+  }
+  client_buffer_mark_next_can_damage(client);
+  return client;
+}
+
+void umbrielfx_scene_buffer_drop_ignored_client_lock(struct wlr_client_buffer* buffer) {
+  if (buffer != NULL && buffer->n_ignore_locks > 0) {
     buffer->n_ignore_locks--;
   }
 }

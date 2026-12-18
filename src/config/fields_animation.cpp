@@ -193,6 +193,7 @@ namespace umbriel {
       static const registry::Fields<A::WindowsMove> windowsMove = eventFields<A::WindowsMove>({});
       static const registry::Fields<A::WindowsResize> windowsResize = timelineFields<A::WindowsResize>({
           registry::boolean("enabled", &A::WindowsResize::enabled),
+          registry::boolean("physics", &A::WindowsResize::physics),
       });
       static const registry::Fields<A::Workspaces> workspaces =
           eventFields<A::Workspaces>({styleField<A::Workspaces>({"slide", "reveal"})});
@@ -208,6 +209,7 @@ namespace umbriel {
       static const registry::Fields<A::Scratchpad> scratchpad = eventFields<A::Scratchpad>({
           real("dim", 0.0, 1.0, &A::Scratchpad::dim),
           boolean("blur", &A::Scratchpad::blur),
+          real("blur_strength", 0.0, 1.0, &A::Scratchpad::blurStrength),
       });
       static const registry::Fields<A::Dialogs> dialogs = timelineFields<A::Dialogs>({
           boolean("enabled", &A::Dialogs::enabled),

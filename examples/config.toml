@@ -71,6 +71,8 @@ files = []
 # mode = "2560x1440@144"
 # position = [0, 0]
 # scale = 1.25
+# render_scale = 2.0 # Supersample: clients render at 2.0, compositor samples down to `scale`.
+# supersample_fullscreen = false # Enable supersampling for fullscreen windows too.
 # vrr = "fullscreen"
 # hdr = "auto"
 # sdr_transfer = "gamma22" # Or "srgb" for piecewise SDR decoding in HDR.
@@ -79,9 +81,25 @@ files = []
 
 # ==============================================================================
 # Appearance
-# Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
+# [appearance]
+# corner_shape = "smooth" # Or "circular" for plain circular arcs.
+
+# Blur uses a smaller radius than the built-in default.
+# [appearance.drag_pill]
+# enabled = false
+# gap = 12
+# length = 52
+# thickness = 6
+# sensitivity = 1.0
+# edges = { top = true, bottom = false, left = false, right = false }
+# double_click = "window-toggle-maximize" # "" disables it.
+# middle_click = ""
+# right_click = ""
+# scroll_up = ""
+# scroll_down = ""
+
 [appearance.blur]
 radius = 3
 
@@ -107,6 +125,16 @@ radius = 3
 # button_glyph_size = -1 # Symbol side in logical pixels, 1 to 128; -1 spans half the button.
 # button_glyph_stroke = -1 # Symbol stroke in logical pixels, 0.5 to 16; -1 is one twelfth of the button.
 # button_background = true # Show colored backgrounds behind the symbols.
+# color_source = "fixed" # "window" paints the bar with the top of the window's own content; "average" with its mean color.
+# color_source_height = 1 # Rows of that edge it takes, 1 (one flat color) to 4.
+# title_shadow = true # Dark edge under the title and around the symbols, on any bar color.
+# title_contrast = true # Reverse the title, and a symbol on the bar or on its button color, when it would vanish.
+# title_contrast_sample = false # "window" only, needs title_contrast: sample the edge so the title and bare symbols can reverse there.
+# double_click = "window-toggle-maximize" # Action on left double-click; "" disables it.
+# middle_click = "window-close" # Action on middle-click (unset by default).
+# right_click = "window-toggle-floating" # Action on right-click (unset by default).
+# scroll_up = "workspace-previous" # Action on vertical wheel up over the bar (unset by default).
+# scroll_down = "workspace-next" # Action on vertical wheel down over the bar (unset by default).
 
 # Optional button palette. Glyph colors also apply when button backgrounds are off.
 # [colors.title_bar]
@@ -181,6 +209,11 @@ numlock_toggle = true
 # hover_raises = false # Hover focuses only; clicks and keybinds raise.
 # hover_raise_delay_ms = 500 # Focus immediately, raise after staying over a window for 500 ms.
 # refocus_raises = false # Refocused windows (workspace/output switches, unfocusing layers, etc) only focus and do not raise the window.
+
+# Show the "wait" cursor while a launched application is opening.
+#
+# [input.cursor]
+# feedback_on_launch = true
 
 # Confine touch input to one display.
 #
@@ -333,6 +366,9 @@ extent_presets = [0.333, 0.5, 0.667]
 # or borders. The window-toggle-maximize action is unaffected.
 # client_maximize = "column"
 
+# Where floating windows open in any layout: center, cursor, random, or remaining.
+# new_floating_placement = "center"
+
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
 # What each drop zone does with a window dropped on it: "region" puts it in the zone's
@@ -343,6 +379,8 @@ extent_presets = [0.333, 0.5, 0.667]
 
 [layout.scrolling]
 default_extent_fraction = 0.5
+# Align a strip narrower than the viewport to "start", "center", or "end".
+# underfull_strip_align = "center"
 # Center the window picked in the overview, as column-center would.
 # center_on_overview_select = true
 
@@ -439,6 +477,12 @@ default_pinned = true
 # match.layout = "stacking"
 # title_bar = "on"
 
+# Take the bar's colour from the window's own top edge only where that helps, keeping [appearance.title_bar]
+# color_source = "fixed" for everything else: a program with an ugly header bar, or a Wine application.
+# [[window_rule]]
+# match.app_id = "^my-wine-app$"
+# title_bar_color_source = "window"
+
 # Keep compositor shortcuts available while a virtual machine window is focused.
 # [[window_rule]]
 # match.app_id = "^virt-manager$"
@@ -504,6 +548,7 @@ default_pinned = true
 # [[window_rule]]
 # match.is_maximized_to_edges = true
 # title_bar = "off"
+# title_bar_is_overlay = false
 
 # Frame the window being screencast; viewers never see the frame.
 # [[window_rule]]
@@ -533,6 +578,12 @@ blur_popups = true
 [[layer_rule]]
 match.namespace = "^noctalia-(notification|dock|panel|attached-panel|osd)$"
 blur_optimized = false
+
+# A screenshot overlay shows a frozen capture at its own resolution, so
+# supersampling it would scale that capture up and back down:
+# [[layer_rule]]
+# match.namespace = "^my-screenshot-overlay$"
+# supersample = false
 
 # ==============================================================================
 # Overview
@@ -572,6 +623,10 @@ action = "overview-open"
 # enabled = true
 # curve = "spring:1,1200"
 # scale = 0.5 # 1.0 fades without shrinking.
+
+# Deform a floating window like an elastic sheet during pointer resizes.
+# [animation.windows_resize]
+# physics = false
 
 # Optional live workspace reveal (see docs/user/animation.md).
 # Add the bundled effects/animation/workspace_wipe/effect.toml to your includes.

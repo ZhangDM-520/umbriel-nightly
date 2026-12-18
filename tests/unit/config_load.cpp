@@ -804,6 +804,50 @@ UMBRIEL_TEST(scrollingDefaultExtentIsOptional) {
   CHECK(!store.config().layout.scrolling.defaultExtentFraction.has_value());
 }
 
+UMBRIEL_TEST(underfullAlignmentOverridesCenteringWithinEachScope) {
+  using umbriel::UnderfullStripAlign;
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto alignment = [&] { return umbriel::resolveGlobalLayout(store.config()).scrolling.underfullStrip; };
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\n");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::Start);
+  CHECK(!containsDiagnostic(store, "center_underfull_strip"));
+
+  file.write(R"(
+[layout.scrolling]
+underfull_strip_align = "end"
+center_underfull_strip = true
+
+[[workspace]]
+name = "dev"
+layout.scrolling.center_underfull_strip = false
+
+[[workspace]]
+name = "chat"
+layout.scrolling.center_underfull_strip = false
+layout.scrolling.underfull_strip_align = "center"
+)");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::End);
+  CHECK(!containsDiagnostic(store, "underfull"));
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "dev", 0).scrolling.underfullStrip
+      == UnderfullStripAlign::Start
+  );
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "chat", 1).scrolling.underfullStrip
+      == UnderfullStripAlign::Center
+  );
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\nunderfull_strip_align = \"left\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "underfull_strip_align"));
+  CHECK(alignment() == UnderfullStripAlign::Start);
+}
+
 UMBRIEL_TEST(outputScrollingDefaultExtentUsesNarrowLayoutScope) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -840,6 +884,47 @@ center_focused = true
   CHECK(store.reload().success);
   CHECK(!store.config().outputs[0].layout.mode.has_value());
   CHECK(!store.config().outputs[0].layout.scrolling.defaultExtentFraction.has_value());
+}
+
+UMBRIEL_TEST(outputRenderScaleIsHonoredWarnedAndClamped) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write(R"(
+[output.DP-1]
+scale = 1.5
+render_scale = 2.0
+
+[output.HDMI-1]
+scale = 1.5
+render_scale = 1.0
+)");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().outputs.size(), size_t{2});
+  CHECK(store.config().outputs[0].renderScale.has_value());
+  CHECK_EQ(*store.config().outputs[0].renderScale, 2.0);
+  CHECK(store.config().outputs[1].renderScale.has_value());
+  CHECK_EQ(*store.config().outputs[1].renderScale, 1.0);
+  CHECK(containsDiagnostic(store, "output.HDMI-1.render_scale"));
+  CHECK(containsDiagnostic(store, "undersamples"));
+
+  file.write("[output.DP-1]\nscale = 1.5\nrender_scale = 9.0\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(*store.config().outputs[0].renderScale, 4.0);
+  CHECK(containsDiagnostic(store, "output.DP-1.render_scale = 9"));
+
+  // Without `scale`, the warn compares against the documented default: an
+  // undersampling render_scale still warns and is still honored.
+  file.write("[output.DP-1]\nrender_scale = 0.5\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(*store.config().outputs[0].renderScale, 0.5);
+  CHECK(containsDiagnostic(store, "undersamples"));
+
+  file.write("[output.DP-1]\nscale = 1.5\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().outputs[0].renderScale.has_value());
+  CHECK(!containsDiagnostic(store, "render_scale"));
 }
 
 UMBRIEL_TEST(outputWorkspaceAxisAcceptsOnlyItsTwoNames) {
@@ -1281,6 +1366,26 @@ action = "window-restore-from-scratchpad missing"
   CHECK(configured != nullptr && configured->name == "term");
   CHECK(containsDiagnostic(store, "ignoring hot_corners.top_left.action (scratchpad name required)"));
   CHECK(containsDiagnostic(store, "ignoring hot_corners.bottom_left.action (unknown scratchpad 'missing')"));
+}
+
+UMBRIEL_TEST(scratchpadBlurStrengthDefaultsAndClamps) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[animation.scratchpad]\nblur = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().animation.scratchpad.blurStrength, 1.0);
+
+  file.write("[animation.scratchpad]\nblur = true\nblur_strength = 2.0\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().animation.scratchpad.blurStrength, 1.0);
+  CHECK(containsDiagnostic(store, "animation.scratchpad.blur_strength = 2 out of range, clamped to 1"));
+
+  file.write("[animation.scratchpad]\nblur = true\nblur_strength = -1.0\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().animation.scratchpad.blurStrength, 0.0);
+  CHECK(containsDiagnostic(store, "animation.scratchpad.blur_strength = -1 out of range, clamped to 0"));
 }
 
 UMBRIEL_TEST(overviewSpreadConfigurationLoadsIndependently) {
@@ -2538,6 +2643,12 @@ UMBRIEL_TEST(layerMatchersLoadLayerAndStartup) {
   file.write("[[layer_rule]]\nmatch.layer = \"sideways\"\nblur = true\n");
   CHECK(store.reload().success);
   CHECK(store.config().layerRules.empty());
+
+  file.write("[[layer_rule]]\nmatch.namespace = \"^overlay$\"\nsupersample = false\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().layerRules.size(), size_t{1});
+  CHECK(store.config().layerRules[0].supersample == false);
+  CHECK(!containsDiagnostic(store, "unknown key layer_rule.supersample"));
 }
 
 UMBRIEL_TEST(windowStateMatchersLoadBooleans) {
@@ -3379,6 +3490,46 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
   );
 }
 
+UMBRIEL_TEST(layoutNewFloatingPlacementResolvesWorkspaceOverridesAndReloadInheritance) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto resolve = [&store](std::string_view name) {
+    return umbriel::resolveWorkspaceLayout(
+        store.config(), {.connector = "DP-1", .make = {}, .model = {}, .serial = {}}, name, 0
+    );
+  };
+  using umbriel::NewFloatingPlacement;
+
+  file.write("[layout]\n");
+  CHECK(store.reload().success);
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
+
+  file.write(R"(
+[layout]
+new_floating_placement = "cursor"
+[[workspace]]
+name = "dev"
+layout.new_floating_placement = "remaining"
+[[workspace]]
+name = "other"
+layout.new_floating_placement = "random"
+)");
+  const auto loaded = store.reload();
+  CHECK(loaded.success);
+  CHECK(loaded.effects.workspaceLayout);
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Cursor);
+  CHECK(resolve("dev").newFloatingPlacement == NewFloatingPlacement::Remaining);
+  CHECK(resolve("other").newFloatingPlacement == NewFloatingPlacement::Random);
+
+  file.write("[layout]\nnew_floating_placement = \"somewhere\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "layout.new_floating_placement"));
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
+}
+
 UMBRIEL_TEST(screencastDynamicConfirmationDefaultsOnAndCanBeDisabled) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -3611,6 +3762,7 @@ UMBRIEL_TEST(hardwareCursorCanBeDisabled) {
 hardware_cursor = false
 follows_focus = true
 hide_when_typing = true
+feedback_on_launch = true
 )");
 
   ConfigStore& store = umbriel::configStore();
@@ -3621,9 +3773,11 @@ hide_when_typing = true
   CHECK(!store.config().input.cursor.hardwareCursor);
   CHECK(store.config().input.cursor.followsFocus);
   CHECK(store.config().input.cursor.hideWhenTyping);
+  CHECK(store.config().input.cursor.feedbackOnLaunch);
   CHECK(!containsDiagnostic(store, "unknown key input.cursor.hardware_cursor"));
   CHECK(!containsDiagnostic(store, "unknown key input.cursor.follows_focus"));
   CHECK(!containsDiagnostic(store, "unknown key input.cursor.hide_when_typing"));
+  CHECK(!containsDiagnostic(store, "unknown key input.cursor.feedback_on_launch"));
 }
 
 UMBRIEL_TEST(cursorHideTimeoutLoads) {
@@ -3991,6 +4145,7 @@ curve = "custom"
 [animation.scratchpad]
 dim = 0.4
 blur = true
+blur_strength = 0.35
 )");
 
   ConfigStore& store = umbriel::configStore();
@@ -4019,6 +4174,7 @@ blur = true
   CHECK_EQ(animation.windowsMove.durationMs, 320);
   CHECK_EQ(animation.scratchpad.dim, 0.4);
   CHECK(animation.scratchpad.blur);
+  CHECK_EQ(animation.scratchpad.blurStrength, 0.35);
 
   file.write(R"(
 [appearance.animations]
@@ -5400,6 +5556,11 @@ button_position = "left"
 button_corner_radius = 4
 button_glyph = "never"
 button_background = false
+color_source = "window"
+color_source_height = 3
+title_shadow = false
+title_contrast = false
+title_contrast_sample = true
 [colors.title_bar]
 background = "#FF0000FF"
 background_unfocused = "#00FF00FF"
@@ -5427,6 +5588,11 @@ minimize_glyph_hover = "#00FFFFFF"
   CHECK_EQ(bar.buttonCornerRadius, 4);
   CHECK_EQ(bar.buttonGlyph, umbriel::TitleBarButtonGlyph::Never);
   CHECK_EQ(bar.buttonBackground, false);
+  CHECK_EQ(bar.colorSource, umbriel::TitleBarColorSource::Window);
+  CHECK_EQ(bar.colorSourceHeight, 3);
+  CHECK_EQ(bar.titleShadow, false);
+  CHECK_EQ(bar.titleContrast, false);
+  CHECK_EQ(bar.titleContrastSample, true);
   const auto& colors = store.config().colors.titleBar;
   CHECK_EQ(colors.background[0], 1.0F);
   CHECK_EQ(colors.backgroundUnfocused[1], 1.0F);
@@ -5455,6 +5621,11 @@ button_position = "middle"
 button_corner_radius = 500
 button_glyph = "sometimes"
 button_background = 1
+color_source = "adaptive"
+color_source_height = 9
+title_shadow = 1
+title_contrast = "yes"
+title_contrast_sample = []
 [colors.title_bar]
 close_glyph = true
 close_glyph_hover = 1
@@ -5473,6 +5644,11 @@ minimize_glyph_hover = {}
   CHECK_EQ(store.config().appearance.titleBar.buttonCornerRadius, 100);
   CHECK_EQ(store.config().appearance.titleBar.buttonGlyph, umbriel::TitleBarButtonGlyph::Hover);
   CHECK_EQ(store.config().appearance.titleBar.buttonBackground, true);
+  CHECK_EQ(store.config().appearance.titleBar.colorSource, umbriel::TitleBarColorSource::Fixed);
+  CHECK_EQ(store.config().appearance.titleBar.colorSourceHeight, 4);
+  CHECK_EQ(store.config().appearance.titleBar.titleShadow, true);
+  CHECK_EQ(store.config().appearance.titleBar.titleContrast, true);
+  CHECK_EQ(store.config().appearance.titleBar.titleContrastSample, false);
   CHECK(containsDiagnostic(store, "appearance.title_bar.height = 500 out of range, clamped to 128"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.title_align"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.button_position"));
@@ -5480,6 +5656,11 @@ minimize_glyph_hover = {}
   CHECK(containsDiagnostic(store, "appearance.title_bar.button_glyph"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.button_background"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.mode"));
+  CHECK(containsDiagnostic(store, "appearance.title_bar.color_source"));
+  CHECK(containsDiagnostic(store, "appearance.title_bar.color_source_height"));
+  CHECK(containsDiagnostic(store, "appearance.title_bar.title_shadow"));
+  CHECK(containsDiagnostic(store, "appearance.title_bar.title_contrast"));
+  CHECK(containsDiagnostic(store, "appearance.title_bar.title_contrast_sample"));
   for (const auto* key :
        {"close_glyph", "close_glyph_hover", "maximize_glyph", "maximize_glyph_hover", "minimize_glyph",
         "minimize_glyph_hover"}) {
@@ -5721,6 +5902,34 @@ UMBRIEL_TEST(titleBarButtonsKeepOrderAndSkipBadEntries) {
   CHECK(!containsDiagnostic(store, "unknown key"));
 }
 
+UMBRIEL_TEST(titleBarOverlayRuleResolvesFalseOverridesAndDefaults) {
+  const TempConfig file;
+  file.write(R"(
+[[window_rule]]
+match.app_id = "^overlay$|^external$"
+title_bar_is_overlay = true
+[[window_rule]]
+match.app_id = "^overlay$"
+title_bar = "forced"
+[[window_rule]]
+match.app_id = "^external$"
+title_bar_is_overlay = false
+)");
+  auto& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  CHECK(store.diagnostics().empty());
+  const auto resolve = [&](const char* appId) {
+    return umbriel::resolveWindowRules(store.config(), appId, "title", std::nullopt, umbriel::ContentType::None, {}, 0);
+  };
+  CHECK(resolve("overlay").titleBarIsOverlay == true);
+  CHECK(resolve("external").titleBarIsOverlay == false);
+  CHECK(!resolve("other").titleBarIsOverlay.has_value());
+  file.write("[[window_rule]]\ntitle_bar_is_overlay = [false]\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "title_bar_is_overlay"));
+}
+
 UMBRIEL_TEST(titleBarButtonsRuleOverridesOnlyWhenSet) {
   using umbriel::TitleBarButton;
   using Buttons = std::vector<TitleBarButton>;
@@ -5749,6 +5958,38 @@ title_bar_buttons = ["close"]
   CHECK(resolve("bare").titleBarButtons == none);
   CHECK(resolve("dialog").titleBarButtons == closeOnly);
   CHECK(!resolve("other").titleBarButtons.has_value());
+}
+
+UMBRIEL_TEST(titleBarColorSourceRuleOverridesOnlyWhenSet) {
+  using umbriel::TitleBarColorSource;
+  const TempConfig file;
+  file.write(R"(
+[[window_rule]]
+match.app_id = "^video$"
+title_bar_color_source = "window"
+[[window_rule]]
+match.app_id = "^video$"
+title_bar = "forced"
+[[window_rule]]
+match.app_id = "^terminal$"
+title_bar_color_source = "fixed"
+[[window_rule]]
+match.app_id = "^typo$"
+title_bar_color_source = "averaged"
+)");
+  auto& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "title_bar_color_source \"averaged\""));
+  const auto resolve = [&](const char* appId) {
+    return umbriel::resolveWindowRules(store.config(), appId, "title", std::nullopt, umbriel::ContentType::None, {}, 0);
+  };
+  // A later rule without the key leaves the earlier override in place, and an omitted key inherits the global source.
+  CHECK(resolve("video").titleBarColorSource == TitleBarColorSource::Window);
+  CHECK(resolve("terminal").titleBarColorSource == TitleBarColorSource::Fixed);
+  CHECK(!resolve("other").titleBarColorSource.has_value());
+  // A value outside the three sources is reported and leaves the rule without one rather than guessing.
+  CHECK(!resolve("typo").titleBarColorSource.has_value());
 }
 
 UMBRIEL_TEST(stackingLayoutLoadsGloballyAndPerWorkspace) {
@@ -6338,6 +6579,124 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
   CHECK(!reloaded.success);
   CHECK(containsDiagnostic(store, "include depth limit"));
   std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
+  ConfigStore& store = umbriel::configStore();
+  const umbriel::Config defaults{};
+  CHECK(!defaults.appearance.dragPill.enabled);
+  CHECK(defaults.appearance.dragPill.gap == 12);
+  CHECK(defaults.appearance.dragPill.length == 52);
+  CHECK(defaults.appearance.dragPill.thickness == 6);
+  CHECK(defaults.appearance.dragPill.sensitivity == 1.0);
+  CHECK(defaults.appearance.dragPill.edges.top);
+  CHECK(!defaults.appearance.dragPill.edges.bottom);
+  CHECK(!defaults.appearance.dragPill.edges.left);
+  CHECK(!defaults.appearance.dragPill.edges.right);
+  CHECK(defaults.appearance.dragPill.opacity == 0.3);
+  CHECK(defaults.appearance.dragPill.doubleClick.has_value());
+  CHECK(defaults.appearance.dragPill.doubleClick->action == umbriel::KeybindAction::ToggleMaximize);
+  CHECK(!defaults.appearance.dragPill.middleClick.has_value());
+  CHECK(!defaults.appearance.dragPill.rightClick.has_value());
+  CHECK(!defaults.appearance.dragPill.scrollUp.has_value());
+  CHECK(!defaults.appearance.dragPill.scrollDown.has_value());
+  const auto path = std::filesystem::temp_directory_path() / "umbriel_drag_pill_config.toml";
+  {
+    std::ofstream out(path);
+    out << "[[scratchpad]]\n"
+           "name = \"term\"\n"
+           "[appearance.drag_pill]\n"
+           "enabled = true\n"
+           "gap = 18\n"
+           "length = 64\n"
+           "thickness = 8\n"
+           "opacity = 0.5\n"
+           "sensitivity = 0.75\n"
+           "edges = { top = false, bottom = true, left = false, right = true }\n"
+           "double_click = \"\"\n"
+           "middle_click = \"window-close\"\n"
+           "right_click = \"scratchpad-toggle term\"\n"
+           "scroll_up = \"spawn echo up\"\n"
+           "scroll_down = \"spawn echo down\"\n";
+  }
+  store.setRootPath(path, true);
+  const auto reloaded = store.reload();
+  CHECK(reloaded.success);
+  const auto& parsed = store.config().appearance.dragPill;
+  CHECK(parsed.enabled);
+  CHECK(parsed.gap == 18);
+  CHECK(parsed.length == 64);
+  CHECK(parsed.thickness == 8);
+  CHECK(parsed.opacity == 0.5);
+  CHECK(parsed.sensitivity == 0.75);
+  CHECK(!parsed.edges.top);
+  CHECK(parsed.edges.bottom);
+  CHECK(!parsed.edges.left);
+  CHECK(parsed.edges.right);
+  CHECK(!parsed.doubleClick.has_value());
+  CHECK(parsed.middleClick.has_value());
+  CHECK(parsed.middleClick->action == umbriel::KeybindAction::WindowClose);
+  CHECK(parsed.rightClick.has_value());
+  CHECK(parsed.rightClick->action == umbriel::KeybindAction::ScratchpadToggle);
+  CHECK(parsed.scrollUp.has_value());
+  CHECK(parsed.scrollUp->action == umbriel::KeybindAction::Spawn);
+  CHECK(parsed.scrollDown.has_value());
+  CHECK(parsed.scrollDown->action == umbriel::KeybindAction::Spawn);
+  std::filesystem::remove(path);
+}
+
+UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {
+  const TempConfig file;
+  file.write("[appearance.title_bar]\nmode = \"on\"\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  const auto& defaults = store.config().appearance.titleBar;
+  CHECK(defaults.doubleClick.has_value());
+  CHECK_EQ(defaults.doubleClick->action, umbriel::KeybindAction::ToggleMaximize);
+  CHECK(!defaults.middleClick.has_value());
+  CHECK(!defaults.rightClick.has_value());
+  CHECK(!defaults.scrollUp.has_value());
+  CHECK(!defaults.scrollDown.has_value());
+
+  file.write(
+      "[appearance.title_bar]\n"
+      "double_click = \"\"\n"
+      "middle_click = \"window-close\"\n"
+      "right_click = \"window-toggle-floating\"\n"
+      "scroll_up = \"workspace-previous\"\n"
+      "scroll_down = \"workspace-next\"\n"
+  );
+  CHECK(store.reload().success);
+  const auto& custom = store.config().appearance.titleBar;
+  CHECK(!custom.doubleClick.has_value());
+  CHECK(custom.middleClick.has_value());
+  CHECK_EQ(custom.middleClick->action, umbriel::KeybindAction::WindowClose);
+  CHECK(custom.rightClick.has_value());
+  CHECK_EQ(custom.rightClick->action, umbriel::KeybindAction::ToggleFloating);
+  CHECK(custom.scrollUp.has_value());
+  CHECK_EQ(custom.scrollUp->action, umbriel::KeybindAction::WorkspacePrevious);
+  CHECK(custom.scrollDown.has_value());
+  CHECK_EQ(custom.scrollDown->action, umbriel::KeybindAction::WorkspaceNext);
+
+  file.write("[appearance.title_bar]\nmiddle_click = \"not-a-real-action\"\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().appearance.titleBar.middleClick.has_value());
+  CHECK(containsDiagnostic(store, "invalid appearance.title_bar.middle_click"));
+
+  file.write(
+      "[[scratchpad]]\n"
+      "name = \"term\"\n"
+      "[appearance.title_bar]\n"
+      "middle_click = \"scratchpad-toggle term\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.titleBar.middleClick.has_value());
+  CHECK_EQ(store.config().appearance.titleBar.middleClick->action, umbriel::KeybindAction::ScratchpadToggle);
+  const auto* scratchpadArg =
+      umbriel::payloadIf<umbriel::ScratchpadArg>(*store.config().appearance.titleBar.middleClick);
+  CHECK(scratchpadArg != nullptr);
+  CHECK_EQ(scratchpadArg->name, "term");
 }
 
 int main() { return RUN_TESTS(); }

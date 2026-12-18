@@ -43,6 +43,14 @@ namespace umbriel {
     OnOverflow,
   };
 
+  // Where a scrolling strip narrower than the viewport comes to rest on the primary axis. The names are
+  // axis-neutral because horizontal workspaces scroll vertically: start is the top, end the bottom.
+  enum class UnderfullStripAlign {
+    Start,
+    Center,
+    End,
+  };
+
   struct LayoutStruts {
     int left = 0;
     int right = 0;
@@ -184,6 +192,11 @@ namespace umbriel {
     int width = 0;
     int height = 0;
   };
+
+  // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  );
 
   // Directional focus prefers the smallest nonnegative gap, then the greatest
   // overlap, then the closest perpendicular center.

@@ -89,6 +89,64 @@ namespace umbriel {
       return fields;
     }
 
+    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
+    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
+      const auto value = node.value<std::string>();
+      if (!value) {
+        warnAt(node.source(), "{} must be a string", path);
+        return std::nullopt;
+      }
+      Keybind bind;
+      if (!parseAction(*value, bind)) {
+        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
+        return std::nullopt;
+      }
+      if (const auto invalid =
+              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
+        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
+        return std::nullopt;
+      }
+      return bind;
+    }
+
+    template <typename T>
+    registry::Field<T> optionalActionField(
+        std::string_view name, std::optional<Keybind> T::* member, std::string_view defaultAction = {}
+    ) {
+      auto reader = [member](
+                        const toml::node& node, const std::string& path, T& target, registry::ReadContext& context
+                    ) {
+        if (const auto value = node.value<std::string>(); value && value->empty()) {
+          target.*member = std::nullopt;
+          return;
+        }
+        if (auto bind = parseActionKey(node, path, context.loaded)) {
+          target.*member = std::move(*bind);
+        }
+      };
+      if (defaultAction.empty()) {
+        auto defaultJson = [member](const T& defaults) -> nlohmann::ordered_json {
+          const auto& bind = defaults.*member;
+          if (!bind) {
+            return nullptr;
+          }
+          for (const ActionSpec& spec : actionSpecs()) {
+            if (spec.action == bind->action) {
+              return std::string(spec.name);
+            }
+          }
+          return nullptr;
+        };
+        return registry::custom<T>(
+            name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)
+        );
+      }
+      return registry::custom<T>(
+          name, registry::KeyDescription("string").withFormat("action"), std::move(reader),
+          [defaultValue = std::string(defaultAction)](const T&) { return nlohmann::ordered_json(defaultValue); }
+      );
+    }
+
     const registry::Fields<Config::Appearance>& appearanceFields() {
       using registry::boolean;
       using registry::integer;
@@ -118,6 +176,14 @@ namespace umbriel {
           integer("button_glyph_size", -1, 128, &A::TitleBar::buttonGlyphSize),
           real("button_glyph_stroke", -1.0, 16.0, &A::TitleBar::buttonGlyphStroke),
           boolean("button_background", &A::TitleBar::buttonBackground),
+          registry::choice("color_source", &A::TitleBar::colorSource, titleBarColorSources()),
+          // One flat color row up to four rows of the window's own detail; the bar stretches them over its height.
+          integer(
+              "color_source_height", kTitleBarStripHeightMin, kTitleBarStripHeightMax, &A::TitleBar::colorSourceHeight
+          ),
+          boolean("title_shadow", &A::TitleBar::titleShadow),
+          boolean("title_contrast", &A::TitleBar::titleContrast),
+          boolean("title_contrast_sample", &A::TitleBar::titleContrastSample),
           registry::text("font", &A::TitleBar::font),
           registry::choice("title_align", &A::TitleBar::titleAlign, titleAligns()),
           registry::choice(
@@ -136,6 +202,11 @@ namespace umbriel {
               },
               [](const A::TitleBar& defaults) { return titleBarButtonsJson(defaults.buttons); }
           ),
+          optionalActionField("double_click", &A::TitleBar::doubleClick),
+          optionalActionField("middle_click", &A::TitleBar::middleClick),
+          optionalActionField("right_click", &A::TitleBar::rightClick),
+          optionalActionField("scroll_up", &A::TitleBar::scrollUp),
+          optionalActionField("scroll_down", &A::TitleBar::scrollDown),
       };
       static const registry::Fields<A::Blur> blur{
           boolean("enabled", &A::Blur::enabled),
@@ -190,14 +261,42 @@ namespace umbriel {
               }
           ),
       };
+      static const registry::Fields<A::DragPill::Edges> dragPillEdges{
+          boolean("top", &A::DragPill::Edges::top),
+          boolean("bottom", &A::DragPill::Edges::bottom),
+          boolean("left", &A::DragPill::Edges::left),
+          boolean("right", &A::DragPill::Edges::right),
+      };
+      static const registry::Fields<A::DragPill> dragPill{
+          boolean("enabled", &A::DragPill::enabled),
+          integer("gap", 0, 128, &A::DragPill::gap),
+          integer("length", 12, 240, &A::DragPill::length),
+          integer("thickness", 2, 32, &A::DragPill::thickness),
+          real("opacity", 0.0, 1.0, &A::DragPill::opacity),
+          real("sensitivity", 0.25, 5.0, &A::DragPill::sensitivity),
+          registry::table("edges", &A::DragPill::edges, dragPillEdges),
+          optionalActionField("double_click", &A::DragPill::doubleClick, "window-toggle-maximize"),
+          optionalActionField("middle_click", &A::DragPill::middleClick),
+          optionalActionField("right_click", &A::DragPill::rightClick),
+          optionalActionField("scroll_up", &A::DragPill::scrollUp),
+          optionalActionField("scroll_down", &A::DragPill::scrollDown),
+      };
       static const registry::Fields<A> fields{
           integer("border_width", 0, 100, &A::borderWidth),
           integer("outer_border_width", 0, 100, &A::outerBorderWidth),
           integer("corner_radius", 0, 100, &A::cornerRadius),
+          registry::choice(
+              "corner_shape", &A::cornerShape,
+              {
+                  {.name = "smooth", .value = CornerShape::Smooth},
+                  {.name = "circular", .value = CornerShape::Circular},
+              }
+          ),
           real("drag_opacity", 0.0, 1.0, &A::dragOpacity),
           boolean("prefer_no_csd", &A::preferNoCsd),
           boolean("opaque_fullscreen", &A::opaqueFullscreen),
           registry::table("blur", &A::blur, blur),
+          registry::table("drag_pill", &A::dragPill, dragPill),
           registry::table("shadow", &A::shadow, shadow),
           registry::table("tab_bar", &A::tabBar, tabBar),
           registry::table("title_bar", &A::titleBar, titleBar),
@@ -270,26 +369,6 @@ namespace umbriel {
           ),
       };
       return fields;
-    }
-
-    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
-    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
-      const auto value = node.value<std::string>();
-      if (!value) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      Keybind bind;
-      if (!parseAction(*value, bind)) {
-        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
-        return std::nullopt;
-      }
-      if (const auto invalid =
-              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
-        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
-        return std::nullopt;
-      }
-      return bind;
     }
 
     const registry::Fields<Config::HotCorners>& hotCornerFields() {

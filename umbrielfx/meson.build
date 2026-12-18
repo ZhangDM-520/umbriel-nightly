@@ -159,6 +159,7 @@ foreach shader : [
   'box_shadow.frag',
   'common.vert',
   'corner_alpha.frag',
+  'corner_shape.glsl',
   'effect_light.frag',
   'gradient.frag',
   'icc_lut.frag',
@@ -247,6 +248,8 @@ if build_tests
     'optimized-blur-encoded-cache',
     'optimized-blur-size-change',
     'optimized-blur-copy-failure',
+    'box-downsample-curves',
+    'box-downsample-area',
     'gamma22-to-srgb',
     'pq-roundtrip',
     'bt2020-to-srgb',
@@ -319,6 +322,22 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  umbrielfx_scale_hints_test = executable(
+    'umbrielfx-scale-hints-test',
+    'tests/scale_hints.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+
+  test(
+    'scale-hints',
+    umbrielfx_scale_hints_test,
+    suite: 'umbrielfx',
+  )
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',
@@ -370,6 +389,7 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
+    'corner-shape',
     'output-effects',
     'audio-spectrum',
   ]

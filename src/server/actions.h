@@ -27,4 +27,8 @@ namespace umbriel {
   // while the seat stays on the source workspace and the cursor stays where it was.
   void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true);
 
+  // True when `action` would move, resize, retab or reframe a window. A scratchpad arranges its members, so one the
+  // pointer is carrying must refuse these instead of letting the layout move it under the grab.
+  bool actionMovesCarriedWindow(Server& server, const Keybind& bind);
+
 } // namespace umbriel

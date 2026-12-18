@@ -194,6 +194,19 @@ UMBRIEL_TEST(contentHandoffSupportsXwaylandAndSerialWraparound) {
   CHECK(sent.settled(4, std::nullopt, {600, 450}, false));
 }
 
+UMBRIEL_TEST(sameSizedWaylandAckReleasesResizeThrottleWithoutSettlingHandoff) {
+  umbriel::FloatingSizeConfigure sent{.size = {605, 400}, .base = {600, 400}, .serial = 10, .throttled = true};
+  CHECK(!sent.releasesThrottle(9, {600, 400}, true));
+  CHECK(!sent.releasesThrottle(10, {600, 400}, false));
+  CHECK(sent.releasesThrottle(10, {600, 400}, true));
+  CHECK(!sent.releasesThrottle(10, {0, 400}, true));
+  // Handoff still requires a fresh buffer or changed content size.
+  CHECK(!sent.settled(10, sent.size, {600, 400}, false));
+  CHECK(sent.releasesThrottle(10, {605, 400}, false));
+  sent.throttled = false;
+  CHECK(!sent.releasesThrottle(10, {605, 400}, true));
+}
+
 // Clamp arithmetic
 UMBRIEL_TEST(keepVisibleIsAQuarterWithinBounds) {
   CHECK_EQ(floatingKeepVisible(200), 50);
@@ -426,6 +439,43 @@ UMBRIEL_TEST(centeringHonoursAnOffsetUsableArea) {
   const FloatingPoint origin = centeredOrigin(usable, 800, 600);
   CHECK_EQ(origin.x, 1920 + 560);
   CHECK_EQ(origin.y, 40 + 220);
+}
+
+UMBRIEL_TEST(remainingChoosesTheNearestClearOriginAndBreaksTiesInRowOrder) {
+  const wlr_box taken[]{{800, 400, 320, 280}};
+  const auto origin = umbriel::remainingOrigin(kUsable, 320, 280, taken, kUsable);
+  CHECK_EQ(origin.x, 800);
+  CHECK_EQ(origin.y, 100);
+}
+
+UMBRIEL_TEST(remainingSamplesScaleWithTheLogicalOutput) {
+  // Only the center is occupied. The nearest sample to its left exposes the column spacing.
+  const auto nearest = [](int width, int height) {
+    const wlr_box taken[]{{680, 0, 1, 1}};
+    return umbriel::remainingOrigin({0, 0, 1361, 1}, 1, 1, taken, {0, 0, width, height}).x;
+  };
+  CHECK_EQ(nearest(1920, 1080), 510);
+  CHECK_EQ(nearest(2560, 1440), 618);
+  CHECK_EQ(nearest(3440, 1440), 635);
+  CHECK_EQ(nearest(3840, 2160), 640);
+  CHECK_EQ(nearest(2160, 3840), 640);
+}
+
+UMBRIEL_TEST(remainingAddsOverlapFromEachFrameInANarrowArea) {
+  const wlr_box area{-30, 40, 3, 1};
+  const wlr_box taken[]{area, {-30, 40, 2, 1}};
+  const auto origin = umbriel::remainingOrigin(area, 1, 1, taken, kUsable);
+  CHECK_EQ(origin.x, -28);
+  CHECK_EQ(origin.y, 40);
+}
+
+UMBRIEL_TEST(remainingUsesTheCenterWhenItIsClear) {
+  const wlr_box area{-1000, 40, 1001, 1000};
+  const wlr_box output{-1000, 0, 1001, 1040};
+  const wlr_box taken[]{{-1000, 40, 100, 100}};
+  const auto origin = umbriel::remainingOrigin(area, 200, 300, taken, output);
+  CHECK_EQ(origin.x, -600);
+  CHECK_EQ(origin.y, 390);
 }
 
 // Fraction sizing (window_rule.default_width / default_height on floats)

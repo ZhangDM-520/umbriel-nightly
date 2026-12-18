@@ -223,7 +223,7 @@ namespace umbriel {
 
   Output::Output(Server& server, wlr_output* output)
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
-        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)) {
+        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
     m_output->data = this;
     wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
     // Create the scene output before the initial configuration so startup and
@@ -788,6 +788,32 @@ namespace umbriel {
     return rule == nullptr || rule->directScanout;
   }
 
+  wlr_scene_surface_scale Output::surfaceRenderScale(wlr_surface* surface) const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    if (rule == nullptr || !rule->renderScale.has_value()) {
+      // Keep the legacy hint floor for outputs without an explicit render scale.
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
+    }
+
+    wlr_surface* root = wlr_surface_get_root_surface(surface);
+    if (wlr_xwayland_surface_try_from_wlr_surface(root) != nullptr) {
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
+    }
+
+    // Subsurfaces and popups follow their window or layer surface.
+    View* view = View::fromSurface(root);
+    const LayerSurface* layer = view == nullptr ? LayerSurface::fromSurface(surface) : nullptr;
+    const bool exempt = (view != nullptr && !view->supersampled(rule->supersampleFullscreen))
+        || (layer != nullptr && !layer->supersampled());
+    const double scale = exempt ? m_output->scale : *rule->renderScale;
+    return {.hint = scale, .supersampled = scale > m_output->scale};
+  }
+
+  double Output::clientRenderScale() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    return rule != nullptr && rule->renderScale.has_value() ? *rule->renderScale : static_cast<double>(m_output->scale);
+  }
+
   bool Output::configuredTearingAllowed() const {
     const OutputRule* rule = findOutputRule(config(), identity());
     return rule != nullptr && rule->allowTearing;
@@ -1230,8 +1256,9 @@ namespace umbriel {
     }
     if (enabled) {
       kLog.info(
-          "output '{}': applied mode={}x{}@{}mHz scale={} transform={}", m_output->name, m_output->width,
-          m_output->height, m_output->refresh, m_output->scale, static_cast<int>(m_output->transform)
+          "output '{}': applied mode={}x{}@{}mHz scale={} render_scale={} transform={}", m_output->name,
+          m_output->width, m_output->height, m_output->refresh, m_output->scale, clientRenderScale(),
+          static_cast<int>(m_output->transform)
       );
     } else if (!desktopEnabled()) {
       const OutputRule* rule = findOutputRule(config(), identity());
@@ -1750,8 +1777,7 @@ namespace umbriel {
     if (surface == nullptr || self == nullptr || self->m_output == nullptr) {
       return;
     }
-    wlr_fractional_scale_v1_notify_scale(surface, self->m_output->scale);
-    wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(self->m_output->scale)));
+    wlr_scene_notify_surface_scale(self->m_server->scene(), surface, self->m_output);
   }
 
   Output::~Output() {
@@ -2058,7 +2084,7 @@ namespace umbriel {
     // The submitted state owns the buffer for this scope. Snapshot the decision before commit callbacks can change
     // the scene, and avoid attributing a later cursor or metadata commit to an earlier failed scene build.
     m_buffer = state.buffer;
-    m_state = output.builtDirectScanout();
+    m_state = output.builtDirectScanout(m_surface);
     m_commit.notify = onCommit;
     wl_signal_add(&output.m_output->events.commit, &m_commit);
   }
@@ -2072,19 +2098,23 @@ namespace umbriel {
     if ((event->state->committed & WLR_OUTPUT_STATE_BUFFER) == 0 || event->state->buffer != self->m_buffer) {
       return;
     }
+    self->m_output.m_scanoutSurface.set(event->output->enabled ? self->m_surface.surface() : nullptr);
     self->m_output.recordDirectScanout(self->m_state, event->output->commit_seq);
     // A synchronous backend attempt can account for this built buffer only once.
     wl_list_remove(&self->m_commit.link);
     wl_list_init(&self->m_commit.link);
   }
 
-  DirectScanoutState Output::builtDirectScanout() const {
+  DirectScanoutState Output::builtDirectScanout(ScanoutSurface& candidate) const {
     const wlr_scene_direct_scanout_status status = wlr_scene_output_direct_scanout_status(m_sceneOutput);
     DirectScanoutState state;
     state.active = status == WLR_SCENE_DIRECT_SCANOUT_ACTIVE;
     state.reason = directScanoutReason(status);
     if (wlr_scene_buffer* buffer = wlr_scene_output_direct_scanout_buffer(m_sceneOutput)) {
       wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+      if (sceneSurface != nullptr) {
+        candidate.set(sceneSurface->surface);
+      }
       const View* view =
           sceneSurface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(sceneSurface->surface)) : nullptr;
       if (view != nullptr) {
@@ -2298,6 +2328,11 @@ namespace umbriel {
     }
     m_handlingFrame = true;
 
+    // A resize grab may have taken several pointer events since the last frame. Apply its newest box here, before the
+    // scene is built, so the drawn edge still tracks the pointer at frame cadence and the damage belongs to this frame.
+    if (Cursor* cursor = m_server->cursor()) {
+      cursor->flushResizeTarget();
+    }
     flushDirty();
     if (m_hasDeferredMode) {
       m_hasDeferredMode = false;
@@ -2347,6 +2382,9 @@ namespace umbriel {
       m_workspaceGroup->refreshReveal();
     }
     updateFullscreenStack();
+    // Run after animations/reveal/fullscreen and before commitRenderedState() so live
+    // `wlr_scene_node_coords()` keeps pills locked to slides and snap-back animations.
+    m_server->syncDragPill();
     // Refresh after arrangement and animation so stacking and output transfers are current.
     const auto dimsBehind = [](const auto& rule) { return rule.dimBehind.value_or(0.0) > 0.0; };
     if (std::ranges::any_of(config().windowRules, dimsBehind)) {

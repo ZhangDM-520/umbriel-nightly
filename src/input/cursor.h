@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 #include <wayland-server-core.h>
@@ -22,6 +23,7 @@ struct wlr_seat_client;
 struct wlr_surface;
 struct wlr_tablet;
 struct wlr_tablet_tool;
+struct wlr_tablet_tool_axis_event;
 struct wlr_tablet_v2_tablet_tool;
 struct wlr_xcursor_manager;
 
@@ -37,6 +39,12 @@ namespace umbriel {
   struct ResizeGrab;
   struct SceneHit;
   struct SsdFrameHit;
+
+  struct MoveOptions {
+    bool deferUntilThreshold = false;
+    bool joystick = false;
+    bool carryTabGroup = false;
+  };
 
   class Cursor {
     struct PassthroughGrab {};
@@ -83,6 +91,8 @@ namespace umbriel {
       bool physics = false;
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
+      // Drag initiated from the floating drag pill uses nonlinear joystick scaling.
+      bool joystick = false;
       LiftedTabGroup tabGroup;
     };
     struct FloatingResizeGrab {
@@ -94,6 +104,10 @@ namespace umbriel {
       int geometryWidth = 0;
       int geometryHeight = 0;
       uint32_t edges = 0;
+      // The newest box this grab's pointer implies, applied once per frame: the configure goes out on the motion
+      // event, but the scene layout does not run at pointer rate.
+      wlr_box pending{};
+      bool pendingValid = false;
     };
     struct TiledResizeGrab {
       View* view = nullptr;
@@ -182,6 +196,7 @@ namespace umbriel {
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.
     bool isDraggingView(const View* view) const;
+    bool hasManualDrag() const;
     // True while an interactive move will drop its window back into the tiled
     // layout, so layout-directed input (wheel scrolling, insert hints) applies
     // to the drag.
@@ -193,8 +208,11 @@ namespace umbriel {
     bool isResizingWorkspace(const Workspace* workspace) const;
     // A tiled resize started by dragging an edge without the modifier.
     bool isEdgeResizingWorkspace(const Workspace* workspace) const;
+    // Applies the newest floating resize box the pointer implied, once, from the frame path.
+    void flushResizeTarget();
 
     void attachInputDevice(wlr_input_device* device);
+    void forgetAbsoluteDevice(const wlr_input_device* device);
     void applyConfig();
     // Recheck a stationary drag when its workspace layout or drop-zone policy changes.
     void refreshDropZonePreview();
@@ -208,12 +226,13 @@ namespace umbriel {
     View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
     void handleDataDragStarted();
     void handleDataDragEnded();
+    void updateDataDragEdgeScroll();
     void forgetDataDragEdgeScrollWorkspace(const Workspace* workspace);
     void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
-    bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
+    bool beginMove(View* view, uint32_t button, MoveOptions options = {});
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
     // A null seat client is an X11 move/resize request, which carries no serial.
@@ -258,9 +277,6 @@ namespace umbriel {
     View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
-    // Compositor-owned cursor override for grabs the Cursor does not track
-    // (overview drag). nullptr restores the client cursor.
-    void overrideCursor(const char* name) { setCompositorCursor(name); }
     bool compositorOwnsCursor() const { return m_compositorOwnsCursor; }
 #ifdef UMBRIEL_HARNESS
     struct RenderedCursorStateForTest {
@@ -320,6 +336,7 @@ namespace umbriel {
     // Step through the tabs of the bar under the pointer by the wheel's notches. False when no bar that takes the
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
+    bool scrollTitleBar(const wlr_pointer_axis_event* event, bool up);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
@@ -333,6 +350,7 @@ namespace umbriel {
     void handleTabletToolButton(void* data);
 
     void warpTo(double lx, double ly, bool allowFocusChange);
+    void sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy);
     void processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true);
     void processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
@@ -344,6 +362,7 @@ namespace umbriel {
     bool buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void releaseButton(uint32_t timeMsec, uint32_t button);
     bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
+    bool isDragPillUncoveredAt(double x, double y, const View* target) const;
     bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
     bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
     void deliverPress(
@@ -361,6 +380,7 @@ namespace umbriel {
     void scheduleSceneRefocus();
     static void onSceneRefocusIdle(void* data);
     void applySceneRefocus();
+    std::pair<double, double> effectiveDragPointer(const MoveGrab& grab) const;
     void processMove();
     void presentGrabbedViewSpanning();
     // Take the window out of the layout and into the drag presentation, once
@@ -448,12 +468,8 @@ namespace umbriel {
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
     bool tiledMoveDragActive() const;
-    // What the edge auto-scroll may move right now (input.drag_edge_scroll drives both sinks from one
-    // mechanism): the active workspace's scrolling layout along its scrolling axis (data drags, tiled moves,
-    // overview card drags), and, during an overview card drag, the overview's workspace filmstrip along the
-    // workspace axis. Each sink takes the signed edge ramp's speed in screen px/s; the strip consumes it as
-    // layout px/s, the filmstrip converts it to rows through the preview step. Either may be null when that
-    // dimension has nothing left to scroll.
+    // Card drags can scroll the hovered strip and workspace rows independently.
+    // File drags and tiled moves scroll only the active strip.
     struct EdgeScrollTargets {
       Workspace* workspace = nullptr;
       double workspaceSpeed = 0;
@@ -461,15 +477,27 @@ namespace umbriel {
       double filmstripSpeed = 0;
     };
     EdgeScrollTargets edgeScrollTargets() const;
-    void updateDataDragEdgeScroll();
     void cancelDataDragEdgeScroll();
     void settleDataDragEdgeScrollStrip();
     static int onDataDragEdgeScrollTimer(void* data);
     int handleDataDragEdgeScrollTimer();
+    struct PointerPosition {
+      double x;
+      double y;
+      bool operator==(const PointerPosition&) const = default;
+    };
+    struct LockedMotion {
+      std::unordered_map<const wlr_input_device*, PointerPosition> positions;
+      std::optional<PointerPosition> hintBeforeRelative;
+    };
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
+    bool refreshPointerLock();
+    std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;
     void warpToConstraintHint(wlr_pointer_constraint_v1* constraint);
+    void rememberHintBeforeRelativeMotion();
+    void sendLockedAbsoluteMotion(const wlr_input_device* device, uint32_t timeMsec, double lx, double ly);
     bool confineDelta(double* dx, double* dy) const;
     // Surface-local units per layout unit in `surface`: above 1 for an X11 window drawn at native resolution.
     double surfaceScale(wlr_surface* surface) const;
@@ -478,7 +506,9 @@ namespace umbriel {
     void confineRuleDelta(double* dx, double* dy);
     TabletToolState* toolState(wlr_tablet_tool* tool);
     void setToolEmulating(TabletToolState* state, bool emulating);
-    void processTabletMotion(uint32_t timeMsec, double oldX, double oldY, TabletToolState* state, wlr_tablet* tablet);
+    void processTabletMotion(
+        uint32_t timeMsec, TabletToolState* state, wlr_tablet* tablet, const wlr_tablet_tool_axis_event* axis
+    );
 
     Server* m_server = nullptr;
     wlr_cursor* m_cursor = nullptr;
@@ -488,6 +518,7 @@ namespace umbriel {
     std::string m_activeXcursorName;
     int m_xcursorSize = 0;
     wlr_pointer_constraint_v1* m_activeConstraint = nullptr;
+    LockedMotion m_lockedMotion;
     // A stable map ID preserves keyboard escape when a focus-sensitive rule stops matching, without retaining a
     // View pointer across unmap. Reloading config retires the escape so disabled rules cannot affect native input.
     std::string m_ruleConfinementView;
@@ -519,18 +550,16 @@ namespace umbriel {
       View* view = nullptr;
     };
     ModRightClick m_lastModRightClick;
-    struct TitleBarClick {
+    struct ViewClick {
       uint32_t timeMsec = 0;
       double x = 0;
       double y = 0;
       View* view = nullptr;
-    } m_lastTitleBarClick;
-    struct TiledEdgeClick {
-      uint32_t timeMsec = 0;
-      double x = 0;
-      double y = 0;
-      View* view = nullptr;
-    } m_lastTiledEdgeClick;
+    };
+    ViewClick m_lastTitleBarClick;
+    ViewClick m_lastPillClick;
+    ViewClick m_lastTiledEdgeClick;
+    std::optional<int32_t> m_touchPillId;
     struct SsdButtonPress {
       View* view = nullptr;
       SsdFramePart part = SsdFramePart::None;
@@ -566,15 +595,18 @@ namespace umbriel {
     wl_event_source* m_hotCornerTimer = nullptr;
     wl_event_source* m_dropZoneDwellTimer = nullptr;
     wl_event_source* m_dataDragEdgeScrollTimer = nullptr;
-    // Both sinks share one delay/advance timeline (input.drag_edge_scroll's mechanic): a sink appearing or an
-    // active sink flipping direction re-arms the configured delay for the set, and each tick advances whichever
-    // sinks are live from the elapsed time.
+    struct EdgeClock {
+      uint32_t since = 0;
+      bool moving = false;
+      uint32_t advance(uint32_t now, uint32_t delay);
+    };
+    EdgeClock m_stripClock;
+    EdgeClock m_rowClock;
     Workspace* m_dataDragEdgeScrollWorkspace = nullptr;
     Output* m_dataDragEdgeScrollFilmstrip = nullptr;
     double m_dataDragEdgeScrollSpeed = 0;
     double m_dataDragEdgeScrollFilmstripSpeed = 0;
-    uint32_t m_dataDragEdgeScrollLastMsec = 0;
-    bool m_dataDragEdgeScrollPending = false;
+    bool m_edgeTimerArmed = false;
     bool m_hotCornerPending = false;
     bool m_hotCornerTriggered = false;
     size_t m_hotCornerIndex = 4;

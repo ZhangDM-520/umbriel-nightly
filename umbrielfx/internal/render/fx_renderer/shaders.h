@@ -47,6 +47,7 @@ struct quad_shader {
     GLint clip_position;
     GLint clip_inside;
     struct shader_corner_radii clip_radius;
+    GLint corner_shape;
   } effects;
 };
 
@@ -88,6 +89,7 @@ struct quad_round_shader {
   GLint border_width;
   GLint border_inner_width;
   GLint border_inner_color;
+  GLint corner_shape;
 };
 
 bool link_quad_round_program(struct quad_round_shader* shader);
@@ -105,6 +107,7 @@ struct border_shader {
   GLint inner_width;
   GLint outer_width;
   GLint inner_color;
+  GLint corner_shape;
 };
 
 bool link_border_program(struct border_shader* shader);
@@ -127,6 +130,7 @@ struct quad_grad_round_shader {
   GLint blend;
 
   struct shader_corner_radii radius;
+  GLint corner_shape;
 
   int max_len;
 };
@@ -153,6 +157,11 @@ struct tex_shader {
   GLint discard_transparent;
   GLint sample_bounds;
 
+  // Only used for the downsample (box) variants
+  GLint box_ratio;
+  GLint box_texture_size;
+  GLint box_tf;
+
   // Only used for the effects shader
   struct {
     GLint size;
@@ -163,10 +172,13 @@ struct tex_shader {
     GLint clip_position;
     GLint clip_inside;
     struct shader_corner_radii clip_radius;
+    GLint corner_shape;
   } effects;
 };
 
-bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source source, bool effects, bool sample_clamp);
+bool link_tex_program(
+    struct tex_shader* shader, enum fx_tex_shader_source source, bool effects, bool sample_clamp, bool downsample
+);
 
 struct output_shader {
   GLuint program;
@@ -200,6 +212,7 @@ struct box_shadow_shader {
   GLint clip_inside;
   GLint clip_size;
   struct shader_corner_radii clip_radius;
+  GLint corner_shape;
 };
 
 bool link_box_shadow_program(struct box_shadow_shader* shader);
@@ -245,6 +258,7 @@ struct blur2_composite_shader {
     GLint clip_position;
     GLint clip_inside;
     struct shader_corner_radii clip_radius;
+    GLint corner_shape;
   } corners;
 };
 

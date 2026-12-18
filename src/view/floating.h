@@ -20,6 +20,10 @@ namespace umbriel {
     int y = 0;
   };
 
+  // Place a frame that fits inside the usable area. All boxes use layout coordinates.
+  FloatingPoint
+  remainingOrigin(const wlr_box& area, int width, int height, std::span<const wlr_box> taken, const wlr_box& output);
+
   constexpr FloatingPoint keepTitleBarReachable(FloatingPoint origin, int titleBarHeight, const wlr_box& usable) {
     if (titleBarHeight > 0 && origin.y < usable.y + titleBarHeight) {
       origin.y = usable.y + titleBarHeight;
@@ -165,6 +169,17 @@ namespace umbriel {
 
       return *target == size
           && (content == *target || (!pointerTracks && floatingSizeResponseUsable(content, base, supplied)));
+    }
+
+    // An acknowledged native Wayland commit (even bufferless, e.g. a cell-snapped or size-constrained client) proves
+    // the client processed the configure, releasing the active-drag throttle without deadlock; `settled` stays strict
+    // so ownership handoff still waits for a drawn frame (tests/unit/floating.cpp,
+    // tests/harness/checks/animation/resize_lag.sh).
+    bool releasesThrottle(uint32_t committedSerial, const std::array<int, 2>& content, bool ackedCommit) const {
+      if (!throttled || !serialSettled(committedSerial, serial)) {
+        return false;
+      }
+      return floatingSizeResponseUsable(content, base, supplied || ackedCommit);
     }
   };
 

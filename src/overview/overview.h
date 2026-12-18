@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "core/animation.h"
+#include "overview/drag_navigation.h"
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
 #include "overview/spread_geometry.h"
@@ -15,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -129,6 +131,8 @@ namespace umbriel {
     void endNavigation(bool cancelled, uint32_t timeMsec, NavigationSource source);
     // Drop an unfinished gesture whatever its source, leaving the filmstrip to settle on the active workspace.
     void cancelNavigation();
+    bool consumeDragTail(wlr_pointer* pointer, bool vertical, bool stop);
+    DragScrollOwner dragAxisOwner(bool vertical) const { return m_dragOwners[vertical ? 1 : 0]; }
     void handleTouchpadAxis(wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly);
     void handleTouchpadFrame();
     bool handleFallbackKey(uint32_t keysym);
@@ -147,26 +151,51 @@ namespace umbriel {
     static double settledZoom();
     bool dragging() const { return m_dragCard != nullptr || pointerScrollPressed() || m_spreadDragCard != nullptr; }
     bool cardDragging() const { return m_dragCard != nullptr; }
+    const char* desiredCursor() const {
+      if (!m_active) {
+        return nullptr;
+      }
+      if (m_dragCard != nullptr || m_spreadDragCard != nullptr || m_middleDragging) {
+        return "grabbing";
+      }
+      if (m_closeHoverView != nullptr) {
+        return "pointer";
+      }
+      return nullptr;
+    }
     // Pointer scroll owns motion ahead of a card drag and suspends that card's edge scrolling.
     bool pointerScrollPressed() const { return m_pointerScrollButton != 0; }
-    // Re-resolves the drop under the stationary drag pointer after the strip moved beneath it (edge auto-scroll or
-    // finger-scroll pan). A no-op without a live card drag.
-    void refreshDragTarget();
-    // The workspace a held card would drop into: the row under the drag pointer as refreshDragTarget last
-    // resolved it. Null without a live card drag, while the pointer sits in an insertion gap, or when the row
-    // has been pruned from its group underneath the drag.
-    Workspace* dragTargetWorkspace() const;
-    // Workspace-filmstrip twin of the layout-strip edge auto-scroll (input.drag_edge_scroll drives both during a
-    // held card drag): pan the rows along the workspace axis. speedPxPerSec is the edge ramp's signed screen-px/s;
-    // the filmstrip converts it to rows through the preview step so the visible slide matches the strip's.
-    // filmstripEdgeScrolling reports whether the rows can still move that way;
-    // advanceFilmstripEdgeScroll moves them over elapsedMsec, clamped at the ends, re-resolving the drop under the
-    // stationary drag pointer, and returns false when nothing moved.
+    Workspace* dragScrollWorkspace(Output& output) const;
+    void panDragStrip(Workspace& workspace, double position, bool interactiveScroll);
+    // Convert layout pixels to preview rows at the current zoom.
     bool filmstripEdgeScrolling(Output& output, double speedPxPerSec);
     bool advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
 
   private:
     static void onNavigationDeviceDestroyed(wl_listener* listener, void* data);
+    struct DragStream {
+      Overview* overview = nullptr;
+      wlr_pointer* pointer = nullptr;
+      wl_listener m_destroy{};
+      static void onDestroy(wl_listener* listener, void* data);
+      void handleDestroy();
+      bool horizontal = false;
+      bool vertical = false;
+      bool draining = false;
+      ~DragStream() { wl_list_remove(&m_destroy.link); }
+    };
+    std::list<DragStream> m_dragStreams;
+    std::array<DragScrollOwner, 2> m_dragOwners{};
+    bool m_finishingDrag = false;
+    void trackDragAxis(wlr_pointer* pointer, bool vertical);
+    void claimDragAxis(bool vertical, DragScrollOwner owner);
+    void finishDragNavigation(bool drop);
+    Output* dragOutput() const;
+    void panDragNotch(bool vertical, int sign);
+    void panDragRows(Output& output, double rows);
+    void retargetDragScroll();
+    void resolveDragTarget(double lx, double ly);
+    void refreshDragTarget();
     Workspace* navigationWorkspace() const;
     // Pointer-identity membership test that never dereferences `workspace`: dynamic-workspace reconciliation can
     // prune a row while the drop state still holds it (navigationWorkspace()'s pattern).
@@ -190,6 +219,41 @@ namespace umbriel {
     uint32_t m_scrollTime = 0;
     struct Card;
     struct OutputState;
+
+    struct CardLayoutKey {
+      wlr_box geometry{};
+      int worldWidth = 0;
+      int worldHeight = 0;
+      double zoom = -1.0;
+      float opacity = -1.0F;
+      float shadowAlpha = -1.0F;
+      bool spread = false;
+      bool liveTarget = false;
+      bool focused = false;
+      bool dragging = false;
+      bool fullscreen = false;
+      bool maximized = false;
+      bool urgent = false;
+
+      bool operator==(const CardLayoutKey& other) const {
+        return geometry.x == other.geometry.x
+            && geometry.y == other.geometry.y
+            && geometry.width == other.geometry.width
+            && geometry.height == other.geometry.height
+            && worldWidth == other.worldWidth
+            && worldHeight == other.worldHeight
+            && zoom == other.zoom
+            && opacity == other.opacity
+            && shadowAlpha == other.shadowAlpha
+            && spread == other.spread
+            && liveTarget == other.liveTarget
+            && focused == other.focused
+            && dragging == other.dragging
+            && fullscreen == other.fullscreen
+            && maximized == other.maximized
+            && urgent == other.urgent;
+      }
+    };
 
     struct CardSurface {
       Card* card = nullptr;
@@ -285,6 +349,9 @@ namespace umbriel {
       std::array<float, 4> badgeBackground{};
       std::string shortcut;
       size_t shortcutMatched = 0;
+      std::optional<CardLayoutKey> cachedLayout;
+      // One more effect sync is owed after the view's animation timelines stop, to write their final values.
+      bool effectsSettling = false;
       SpreadCard spread;
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
@@ -313,6 +380,14 @@ namespace umbriel {
     struct DesktopMirror {
       DesktopSurface* source = nullptr;
       wlr_scene_buffer* buffer = nullptr;
+      wlr_box lastSourceBox{};
+      int lastX = 0;
+      int lastY = 0;
+      int lastDestW = -1;
+      int lastDestH = -1;
+      int lastRadius = -1;
+      bool lastVisible = false;
+      bool opaqueDirty = true;
     };
 
     // Resolved stack entry, ordered bottom to top.
@@ -329,6 +404,18 @@ namespace umbriel {
       wlr_scene_shadow* shadow = nullptr;
       wlr_scene_rect* fill = nullptr;
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
+      // Last values written to the fill and the row clip; the layout skips a scene write whose target is unchanged.
+      mutable int clipX = -1;
+      mutable int clipY = -1;
+      mutable int clipWidth = -1;
+      mutable int clipHeight = -1;
+      mutable int fillX = -1;
+      mutable int fillY = -1;
+      mutable int fillWidth = -1;
+      mutable int fillHeight = -1;
+      mutable int fillRadius = -1;
+      mutable std::array<float, 4> fillColor{-1.0F, -1.0F, -1.0F, -1.0F};
+      mutable bool fillEnabled = true;
     };
 
     // One workspace in the spread's strip: a miniature (wallpaper copies plus every window's live copy) and its name.
@@ -464,6 +551,10 @@ namespace umbriel {
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
+    void hideCard(Card& card);
+    void layoutCardBadge(
+        Card& card, const PreviewMetrics& metrics, int contentW, int contentH, int scaledRadius, int titleBarH
+    ) const;
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
     wlr_scene_tree* cardParent(OutputState& state) const;
@@ -514,6 +605,9 @@ namespace umbriel {
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();
+    // A card's effect slots mirror its view's animation timelines: a sync while they run writes their progress, and
+    // one sync after they stop writes the final values and detaches them. An unchanged slot needs no re-bind.
+    void syncCardEffectsIfAnimating(Card& card);
     // The window a focus or close action would act on right now: the focused view of the active workspace on the
     // output holding the cursor. Null when that workspace is empty, which is also when those actions do nothing.
     View* liveTargetView() const;
@@ -526,7 +620,7 @@ namespace umbriel {
     bool handleShortcutKey(uint32_t keysym);
     void refreshShortcutMatches();
     void clearShortcutInput();
-    void updateShortcutAssignments();
+    bool updateShortcutAssignments();
 
     // `releaseVelocity` is the speed a gesture left behind, in overview progress per second, and is zero for every
     // other caller: it starts the zoom spring from the speed the fingers had instead of from rest.
@@ -556,14 +650,14 @@ namespace umbriel {
     Workspace* workspaceAtPoint(
         double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis,
         bool extendFilmstripEnds
-    );
+    ) const;
     WorkspaceGroup* workspaceGapAt(double lx, double ly, OutputState** outState, size_t* outIndex, wlr_box* outHintBox);
     Workspace* preferredWorkspace() const;
     void clearMiddlePress();
 
     void beginDrag();
     void updateDrag(double lx, double ly);
-    void endDrag(bool drop);
+    void endDrag(bool drop, bool animate = true);
     // Edge scroll can leave a filmstrip between rows under a held card. Once the drag ends, every output's rows not
     // already headed to its active workspace animate there.
     void settleRowsOnActiveWorkspace();

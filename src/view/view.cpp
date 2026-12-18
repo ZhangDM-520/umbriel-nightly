@@ -315,6 +315,8 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
+      m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
+      wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
@@ -404,7 +406,8 @@ namespace umbriel {
     for (wl_listener* listener :
          {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
           &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xFrameExtentsChanged, &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     if (m_rootSurfaceDestroy.link.next != nullptr) {
@@ -492,6 +495,7 @@ namespace umbriel {
     if (m_workspace == workspace) {
       return;
     }
+    cancelResizeGrab();
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
@@ -712,6 +716,7 @@ namespace umbriel {
     }
     m_onActiveWorkspace = active;
     if (!active) {
+      cancelResizeGrab();
       // The deferral only protects visible displaced pixels. A view parked under
       // the shared drag tree cannot travel or hide with its workspace, so land it
       // before the workspace stops presenting it.
@@ -933,7 +938,7 @@ namespace umbriel {
         : currentOutput();
     return scratchpad->assignFromParent(
         this, parent,
-        ScratchpadManager::AutomaticAdmission{
+        ScratchpadManager::AdmissionOptions{
             .restoreOutput = restoreOutput,
             .restoreWorkspace = restoreWorkspace,
             .focusOrigin = scratchpad->outputFor(parent),
@@ -1066,14 +1071,14 @@ namespace umbriel {
   }
 
   bool View::applySceneParent(wlr_scene_tree* parent) {
-    // A released sheet stays displaced past its home tree's clip while the spring settles, so the release's re-homes
-    // wait for it; a later state change (fullscreen, pin, scratchpad) applies immediately and drops the wait.
-    // closeReleaseRehomeWindow() ends the release's say over where the view rests.
+    // A tile must settle below floating windows from release. Other drops can stay in the unclipped drag tree
+    // while the spring settles so their deformed edges still draw across outputs.
+    const bool returningToTiles = m_workspace != nullptr && parent == m_workspace->viewLayer(true);
     const bool waitingForThisTree = m_pendingHomeParent != nullptr && m_pendingHomeParent == parent;
     const bool displacedInDragTree = parent != m_server->sceneRoots().tree(SceneRoot::Drag)
         && m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag)
         && dragSheetDisplaced();
-    if (displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
+    if (!returningToTiles && displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
       if (m_releaseRehomeArmed) {
         m_pendingHomeParent = parent;
       }
@@ -1179,7 +1184,7 @@ namespace umbriel {
         }
       }
     }
-    const bool fractionalSize = !presentsCommittedSize();
+    const bool fractionalSize = !sizeGrabTracksPointer();
     const double sx = fractionalSize && m_presentedBox.width > 0 && m_presentation.width() == m_presentedBox.width
         ? std::max(1.0, m_presentation.fractionalWidth()) / m_presentedBox.width
         : 1.0;
@@ -1340,10 +1345,27 @@ namespace umbriel {
     for (const auto& capture : m_captureSources) {
       umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
-    forEachSurface(&Output::notifySurfaceScaleIter, output);
-    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+    refreshScaleHints();
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
+  }
+
+  void View::refreshScaleHints() {
+    Output* output = currentOutput();
+    if (output == nullptr || rootSurface() == nullptr) {
+      return;
+    }
+    forEachSurface(&Output::notifySurfaceScaleIter, output);
+    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+  }
+
+  bool View::supersampled(bool supersampleFullscreen) {
+    if (const std::optional<bool> rule = resolvedRules().supersample) {
+      return *rule;
+    }
+    return (!scheduledFullscreen() || supersampleFullscreen)
+        && m_contentType != ContentType::Game
+        && m_contentType != ContentType::Video;
   }
 
   View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {

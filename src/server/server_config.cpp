@@ -49,6 +49,7 @@ namespace umbriel {
     if (effects.effects) {
       reconcileEffectSelections();
     }
+    syncDragPill();
     if (effects.animation || effects.effects) {
       effectRegistry().prepare(m_renderer);
     }
@@ -114,9 +115,17 @@ namespace umbriel {
       updateOutputManagerConfig();
       // A disabled output must not keep keyboard focus: pull it onto a live one.
       refocus();
+    }
+    if (effects.surfaceScalePolicy || effects.outputState) {
       // Scale may have changed; every surface must hear about it or scale-aware
       // clients keep mapping input with the stale scale.
       refreshSurfaceScales();
+    }
+    if (effects.surfaceScalePolicy) {
+      // A client may keep its existing buffer when the sampling policy changes.
+      for (const auto& output : m_outputs) {
+        output->scheduleFullFrame();
+      }
     }
     if (effects.tearingPolicy) {
       for (const auto& output : m_outputs) {
@@ -160,6 +169,10 @@ namespace umbriel {
     if (effects.effects && !effects.viewChrome) {
       for (View* view : sortedEffectViews()) {
         view->applyDynamicRules();
+      }
+    } else if (effects.animation && !effects.viewChrome) {
+      for (View* view : sortedEffectViews()) {
+        view->syncAnimationEffects();
       }
     }
     if (effects.animation && m_scratchpadManager != nullptr) {
@@ -223,6 +236,18 @@ namespace umbriel {
         fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
         if (m_xwayland != nullptr) {
           m_xwayland->updatePrimaryOutput();
+        }
+      }
+      if (result.change.appearance) {
+        fx_renderer_set_corner_shape(
+            m_renderer,
+            config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+        );
+        for (const auto& output : m_outputs) {
+          if (wlr_scene_output* sceneOutput = output->sceneOutput(); sceneOutput != nullptr) {
+            wlr_damage_ring_add_whole(&sceneOutput->damage_ring);
+            wlr_output_schedule_frame(sceneOutput->output);
+          }
         }
       }
       if (systemKeymapChanged && !result.effects.input) {

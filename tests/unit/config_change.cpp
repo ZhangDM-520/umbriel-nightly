@@ -217,6 +217,24 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
 }
 
+UMBRIEL_TEST(aRenderScaleChangeRefreshesSurfaceScalePolicy) {
+  Config before;
+  before.outputs.push_back({});
+  before.outputs.back().name = "DP-1";
+  before.outputs.back().scale = 1.25;
+
+  Config after = before;
+  after.outputs[0].renderScale = 2.0;
+
+  CHECK(ConfigChange::between(before, after).outputs);
+  CHECK(ConfigEffects::between(before, after).surfaceScalePolicy);
+  CHECK(!ConfigEffects::between(before, after).outputState);
+  // Dropping the key again must re-notify clients back to the logical scale.
+  CHECK(ConfigChange::between(after, before).outputs);
+  CHECK(ConfigEffects::between(after, before).surfaceScalePolicy);
+  CHECK(!ConfigEffects::between(after, before).outputState);
+}
+
 UMBRIEL_TEST(windowOpacityTimingRefreshesPresentationWithoutLayoutChanges) {
   Config before;
   Config after = before;
@@ -1268,7 +1286,10 @@ UMBRIEL_TEST(effectActionRootsAreUniqueAcrossKeybindsAndCorners) {
   }
   config.hotCorners.corners[0].enabled = true;
   config.hotCorners.corners[0].action = config.keybinds.front();
-  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "zebra"}));
+  Keybind titleBarBind;
+  CHECK(umbriel::parseAction("effect-window-set gamma", titleBarBind));
+  config.appearance.titleBar.rightClick = titleBarBind;
+  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "gamma", "zebra"}));
 }
 
 UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {

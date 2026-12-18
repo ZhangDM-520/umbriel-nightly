@@ -10,6 +10,18 @@ namespace umbriel {
 
   namespace {
 
+    UnderfullStripAlign resolveUnderfullStrip(
+        std::optional<UnderfullStripAlign> alignment, std::optional<bool> center, UnderfullStripAlign inherited
+    ) {
+      if (alignment) {
+        return *alignment;
+      }
+      if (center) {
+        return *center ? UnderfullStripAlign::Center : UnderfullStripAlign::Start;
+      }
+      return inherited;
+    }
+
     const OutputRule* matchingOutputRule(const Config& config, const OutputIdentity& identity) {
       const OutputRule* connectorRule = nullptr;
       for (const OutputRule& rule : config.outputs) {
@@ -94,9 +106,10 @@ namespace umbriel {
       if (overrides.scrolling.defaultExtentFraction) {
         resolved.scrolling.defaultExtentFraction = overrides.scrolling.defaultExtentFraction;
       }
-      if (overrides.scrolling.centerUnderfullStrip) {
-        resolved.scrolling.centerUnderfullStrip = *overrides.scrolling.centerUnderfullStrip;
-      }
+      resolved.scrolling.underfullStrip = resolveUnderfullStrip(
+          overrides.scrolling.underfullStripAlign, overrides.scrolling.centerUnderfullStrip,
+          resolved.scrolling.underfullStrip
+      );
       if (overrides.scrolling.centerFocused) {
         resolved.scrolling.centerFocused = *overrides.scrolling.centerFocused;
       }
@@ -137,6 +150,9 @@ namespace umbriel {
       }
       if (overrides.clientMaximize) {
         resolved.clientMaximize = *overrides.clientMaximize;
+      }
+      if (overrides.newFloatingPlacement) {
+        resolved.newFloatingPlacement = *overrides.newFloatingPlacement;
       }
       if (overrides.tabs.defaultDisplay) {
         resolved.tabs.defaultDisplay = *overrides.tabs.defaultDisplay;
@@ -407,6 +423,9 @@ namespace umbriel {
       if (rule.allowTearing) {
         resolved.allowTearing = rule.allowTearing;
       }
+      if (rule.supersample) {
+        resolved.supersample = rule.supersample;
+      }
       if (rule.hdr) {
         resolved.hdr = rule.hdr;
       }
@@ -433,6 +452,9 @@ namespace umbriel {
       }
       if (rule.titleBar) {
         resolved.titleBar = rule.titleBar;
+      }
+      if (rule.titleBarIsOverlay) {
+        resolved.titleBarIsOverlay = rule.titleBarIsOverlay;
       }
       if (rule.titleBarButtons) {
         resolved.titleBarButtons = rule.titleBarButtons;
@@ -472,6 +494,9 @@ namespace umbriel {
       }
       if (rule.titleBarButtonBackground) {
         resolved.titleBarButtonBackground = rule.titleBarButtonBackground;
+      }
+      if (rule.titleBarColorSource) {
+        resolved.titleBarColorSource = rule.titleBarColorSource;
       }
       if (rule.borderColorFocused) {
         resolved.borderColorFocused = rule.borderColorFocused;
@@ -657,6 +682,9 @@ namespace umbriel {
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
       }
+      if (rule.supersample) {
+        resolved.supersample = rule.supersample;
+      }
       if (rule.blockCapture) {
         resolved.blockCapture = rule.blockCapture;
       }
@@ -699,8 +727,12 @@ namespace umbriel {
     resolved.extentPresets = config.layout.extentPresets;
     resolved.newExitsFullscreen = config.layout.newExitsFullscreen;
     resolved.clientMaximize = config.layout.clientMaximize;
+    resolved.newFloatingPlacement = config.layout.newFloatingPlacement;
     resolved.scrolling.defaultExtentFraction = config.layout.scrolling.defaultExtentFraction;
-    resolved.scrolling.centerUnderfullStrip = config.layout.scrolling.centerUnderfullStrip;
+    resolved.scrolling.underfullStrip = resolveUnderfullStrip(
+        config.layout.scrolling.underfullStripAlign, config.layout.scrolling.centerUnderfullStrip,
+        resolved.scrolling.underfullStrip
+    );
     resolved.scrolling.centerFocused = config.layout.scrolling.centerFocused;
     resolved.scrolling.centerOnOverviewSelect = config.layout.scrolling.centerOnOverviewSelect;
     resolved.dwindle.preserveSplit = config.layout.dwindle.preserveSplit;
@@ -751,6 +783,9 @@ namespace umbriel {
         }
         if (output->layout.scrolling.defaultExtentFraction) {
           resolved.scrolling.defaultExtentFraction = output->layout.scrolling.defaultExtentFraction;
+        }
+        if (output->layout.scrolling.underfullStripAlign) {
+          resolved.scrolling.underfullStrip = *output->layout.scrolling.underfullStripAlign;
         }
         resolved.scrolling.direction = output->workspaceAxis == WorkspaceAxis::Horizontal
             ? ScrollingDirection::Vertical

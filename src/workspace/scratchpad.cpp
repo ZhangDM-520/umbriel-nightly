@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "server/activation.h"
 #include "server/server.h"
 #include "view/size_hints.h"
 #include "view/view.h"
@@ -166,12 +167,7 @@ namespace umbriel {
     return std::ranges::any_of(m_entries, [name](const Entry& entry) { return entry.scratchpad == name; });
   }
 
-  bool ScratchpadManager::modalOn(const Output* output) const {
-    return std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
-      const ScratchpadConfig* definition = definitionFor(entry.first);
-      return entry.second.visible && entry.second.output == output && (definition == nullptr || definition->modal);
-    });
-  }
+  bool ScratchpadManager::modalOn(const Output* output) const { return !visibleModalNameOn(output).empty(); }
 
   bool ScratchpadManager::stickyOn(const Output* output) const {
     return std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
@@ -220,6 +216,23 @@ namespace umbriel {
   float ScratchpadManager::backdropFade(Output* output) const {
     const Scratchpad* owner = backdropOwner(output);
     return owner != nullptr ? static_cast<float>(std::clamp(owner->fade.current(), 0.0, 1.0)) : 0.0F;
+  }
+
+  std::string_view ScratchpadManager::visibleModalNameOn(const Output* output) const {
+    for (const auto& [name, scratchpad] : m_scratchpads) {
+      if (scratchpad.visible && scratchpad.output == output) {
+        const ScratchpadConfig* definition = definitionFor(name);
+        if (definition == nullptr || definition->modal) {
+          return name;
+        }
+      }
+    }
+    return {};
+  }
+
+  bool ScratchpadManager::isCarried(const View* view) const {
+    const Cursor* cursor = m_server != nullptr ? m_server->cursor() : nullptr;
+    return cursor != nullptr && cursor->isDraggingView(view);
   }
 
   bool ScratchpadManager::presents(const Scratchpad& scratchpad, const View* view) {
@@ -419,13 +432,56 @@ namespace umbriel {
     return admit(view, name, invokingOutput, Admission::Interactive, {});
   }
 
+  bool ScratchpadManager::dropInto(View* view, Output* output, Workspace* sourceWorkspace, int dropX, int dropY) {
+    if (view == nullptr) {
+      return false;
+    }
+    const std::string_view name = visibleModalNameOn(output);
+    if (name.empty()) {
+      return false;
+    }
+    // The pad remembers where the window came from, so restoring it returns to the workspace the drag started on.
+    const AdmissionOptions options{
+        .restoreWorkspace = sourceWorkspace,
+        .focusOrigin = output,
+        .restoreTiled = std::nullopt,
+        .updateRestoreLocation = false,
+    };
+    if (!admit(view, name, output, Admission::Drop, options)) {
+      return false;
+    }
+    // Admission floats a detached tile from the layout slot it left, and re-centres a member whose box left the
+    // usable area; either way the release point is where the user put it.
+    view->setPosition(dropX, dropY);
+    return true;
+  }
+
+  bool ScratchpadManager::memberOfHiddenPad(const View* view) const {
+    const Entry* entry = findEntry(view);
+    const Scratchpad* scratchpad = entry != nullptr ? findScratchpad(entry->scratchpad) : nullptr;
+    return scratchpad != nullptr && !scratchpad->visible;
+  }
+
+  void ScratchpadManager::dropOut(View* view, Output* output) {
+    if (view == nullptr || output == nullptr || output->workspaceGroup() == nullptr || findEntry(view) == nullptr) {
+      return;
+    }
+    Workspace* target = output->workspaceGroup()->active();
+    if (target == nullptr) {
+      return;
+    }
+    // The saved location decides only tiled versus floating; the drop that follows places the window, so nothing
+    // fades and no position is applied here.
+    (void)restoreView(view, output, false, target, RestoreTransition::Snap, /*allowCarried=*/true);
+  }
+
   bool ScratchpadManager::assignAutomatic(
-      View* view, std::string_view name, Output* placementOutput, const AutomaticAdmission& options
+      View* view, std::string_view name, Output* placementOutput, const AdmissionOptions& options
   ) {
     return admit(view, name, placementOutput, Admission::Automatic, options);
   }
 
-  bool ScratchpadManager::assignFromParent(View* view, const View* parent, const AutomaticAdmission& options) {
+  bool ScratchpadManager::assignFromParent(View* view, const View* parent, const AdmissionOptions& options) {
     const Entry* parentEntry = findEntry(parent);
     const Scratchpad* scratchpad = parentEntry != nullptr ? findScratchpad(parentEntry->scratchpad) : nullptr;
     if (view == nullptr
@@ -444,7 +500,7 @@ namespace umbriel {
   }
 
   bool ScratchpadManager::admit(
-      View* view, std::string_view name, Output* invokingOutput, Admission admission, const AutomaticAdmission& options
+      View* view, std::string_view name, Output* invokingOutput, Admission admission, const AdmissionOptions& options
   ) {
     assert(!view->attached());
     Scratchpad* scratchpad = findScratchpad(name);
@@ -452,6 +508,11 @@ namespace umbriel {
       return false;
     }
     if (view == nullptr || !view->mapped()) {
+      return false;
+    }
+    // A window the pointer is carrying belongs to the drag until the button is released, so no other admission path may
+    // take it. The release itself admits through `Admission::Drop`.
+    if (admission != Admission::Drop && isCarried(view)) {
       return false;
     }
 
@@ -521,6 +582,8 @@ namespace umbriel {
       return true;
     }
 
+    // A visible pad keeps its output while it shows, so window-move-to-scratchpad joins it there instead of following
+    // the pointer; only a hidden pad appears on the invoking output.
     if (!scratchpad->visible || scratchpad->output == nullptr) {
       moveScratchpad(name, invokingOutput);
       scratchpad = findScratchpad(name);
@@ -530,6 +593,7 @@ namespace umbriel {
     if (output == nullptr || padWorkspace == nullptr) {
       return false;
     }
+    view->cancelResizeGrab();
 
     std::optional<Entry> newEntry;
     if (!transferring) {
@@ -583,9 +647,9 @@ namespace umbriel {
     view->setInScratchpad(true);
     scratchpad->pendingSpawn.reset();
     const bool visible = scratchpad->visible;
-    // A pad showing one window shows a window the user moves in, in place of the others; a dialog brings the member it
-    // belongs to. A dialog that joins with its parent automatically shows alongside it instead.
-    if (scratchpad->solo != nullptr && admission == Admission::Interactive) {
+    // A pad showing one window shows a window the user moves in or drops on it, in place of the others; a dialog
+    // brings the member it belongs to. A dialog that joins with its parent automatically shows alongside it instead.
+    if (scratchpad->solo != nullptr && admission != Admission::Automatic) {
       scratchpad->solo = memberFor(view, name);
     }
     setVisible(name, visible, admission == Admission::Interactive);
@@ -652,6 +716,11 @@ namespace umbriel {
         continue;
       }
       View* view = entry.view;
+      // The pointer owns a carried window's frame, workspace and node state until it is released; the release
+      // re-applies whatever this pad did meanwhile.
+      if (isCarried(view)) {
+        continue;
+      }
       if (presents(*state, view)) {
         view->setOnActiveWorkspace(true);
         view->enterForeignOutput(output);
@@ -754,6 +823,10 @@ namespace umbriel {
         continue;
       }
       View* view = entry.view;
+      // A carried window is not moved by its pad changing output, unless this is the release placing it there.
+      if (view != alreadyPositioned && isCarried(view)) {
+        continue;
+      }
       if (clearDisplacement) {
         entry.displacedPosition.reset();
       }
@@ -888,9 +961,9 @@ namespace umbriel {
       return;
     }
 
+    const Cursor* cursor = m_server->cursor();
     bool geometryChanged = false;
     bool movedEntry = false;
-    Cursor* cursor = m_server->cursor();
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.output != output) {
         continue;
@@ -912,7 +985,8 @@ namespace umbriel {
       for (Entry& entry : m_entries) {
         if (entry.scratchpad != name
             || entry.view == nullptr
-            || (cursor != nullptr && cursor->isDraggingView(entry.view))) {
+            || isCarried(entry.view)
+            || (cursor != nullptr && cursor->isResizingView(entry.view))) {
           continue;
         }
         View* view = entry.view;
@@ -966,6 +1040,7 @@ namespace umbriel {
     // The fade follows every shown pad so a non-modal pad can still animate its windows; only a modal pad dims, and it
     // keeps dimming while its backdrop fades out.
     const float currentAlpha = backdropFade(output);
+    const auto blurStrength = static_cast<float>(config().animation.scratchpad.blurStrength);
 
     wlr_box box{};
     wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &box);
@@ -995,6 +1070,8 @@ namespace umbriel {
         wlr_scene_blur_set_size(blur, box.width, box.height);
         wlr_scene_blur_set_corner_radius(blur, 0);
         wlr_scene_blur_set_alpha(blur, std::clamp(currentAlpha, 0.0F, 1.0F));
+        // The fade moves alpha alone; strength stays independent of it.
+        wlr_scene_blur_set_strength(blur, blurStrength);
         wlr_scene_node_set_enabled(&blur->node, true);
       }
     }
@@ -1318,6 +1395,23 @@ namespace umbriel {
     view->restoreHomePresentation();
   }
 
+  void ScratchpadManager::refreshPresentation(View& view) {
+    const Entry* entry = findEntry(&view);
+    const Scratchpad* scratchpad = entry != nullptr ? findScratchpad(entry->scratchpad) : nullptr;
+    if (scratchpad == nullptr) {
+      return;
+    }
+    const bool presented = presents(*scratchpad, &view);
+    std::erase(m_hidingViews, &view);
+    // The pad may also have changed output while the drag kept this view out of moveScratchpad, so its foreign-toplevel
+    // output follows the pad rather than staying where the drag began.
+    view.enterForeignOutput(scratchpad->output);
+    view.setOnActiveWorkspace(presented);
+    view.setNodeEnabled(presented);
+    view.cancelFadeAnimation();
+    view.setFadeAlpha(presented ? 1.0F : 0.0F);
+  }
+
   bool ScratchpadManager::focusNext(std::string_view name) {
     const Scratchpad* scratchpad = findScratchpad(name);
     if (scratchpad == nullptr || !scratchpad->visible || scratchpad->output == nullptr) {
@@ -1429,7 +1523,13 @@ namespace umbriel {
     return true;
   }
 
-  bool ScratchpadManager::restoreView(View* view, Output* fallback, bool focus, Workspace* target) {
+  bool ScratchpadManager::restoreView(
+      View* view, Output* fallback, bool focus, Workspace* target, RestoreTransition transition, bool allowCarried
+  ) {
+    // A window the pointer is carrying leaves its pad only by being released, where the drop asks for it.
+    if (!allowCarried && isCarried(view)) {
+      return false;
+    }
     const auto iterator =
         std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
     if (iterator == m_entries.end()) {
@@ -1580,6 +1680,14 @@ namespace umbriel {
     if (scratchpad != nullptr && (wasSolo || !hasEntries(entry.scratchpad)) && scratchpad->visible) {
       setVisible(entry.scratchpad, false);
     }
+    // The window returns the way the pad removed it: a fade-out hides it, so an interactive restore fades it back in
+    // over the same curve. An automatic restore or a move to an inactive workspace snaps instead, since nothing of it
+    // is on screen, and a member a hidden pad left transparent must not stay that way on its workspace.
+    if (transition == RestoreTransition::Animated) {
+      finishRestoreTransition(*view);
+    } else if (transition == RestoreTransition::Snap) {
+      view->cancelFadeAnimation();
+    }
     if (scratchpadOutput != nullptr) {
       scratchpadOutput->updateVrr();
       scratchpadOutput->updateHdr();
@@ -1590,17 +1698,37 @@ namespace umbriel {
     return true;
   }
 
+  void ScratchpadManager::finishRestoreTransition(View& view) const {
+    const auto& animation = config().animation;
+    const bool animateRestore = view.workspace() != nullptr
+        && view.mapped()
+        && view.onActiveWorkspace()
+        && !view.tabHidden()
+        && !view.minimized()
+        && !overviewOpen(*m_server)
+        && animation.enabled
+        && animation.scratchpad.enabled;
+    if (animateRestore) {
+      view.beginScratchpadRestoreFade(animation.scratchpad.durationMs, animation.scratchpad.curve);
+    } else {
+      view.cancelFadeAnimation();
+    }
+  }
+
   bool ScratchpadManager::restoreFocused(std::string_view name) {
     View* view = focused(name);
     if (view == nullptr) {
       return false;
     }
     const Scratchpad* scratchpad = findScratchpad(name);
-    return restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true);
+    return restoreView(
+        view, scratchpad != nullptr ? scratchpad->output : nullptr, true, nullptr, RestoreTransition::Animated
+    );
   }
 
-  bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace) {
-    return workspace != nullptr && restoreView(view, outputFor(view), false, workspace);
+  bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace, bool deferTransition) {
+    const RestoreTransition transition = deferTransition ? RestoreTransition::Deferred : RestoreTransition::Animated;
+    return workspace != nullptr && restoreView(view, outputFor(view), false, workspace, transition);
   }
 
   void ScratchpadManager::remove(View* view) {
@@ -1706,17 +1834,18 @@ namespace umbriel {
           views.push_back(entry.view);
         }
       }
-      if (Cursor* cursor = m_server->cursor(); cursor != nullptr) {
-        const bool removesGrabbedView =
-            std::ranges::any_of(views, [&](const View* view) { return cursor->isDraggingView(view); });
-        if (removesGrabbedView) {
-          cursor->resetMode();
-        }
+      if (Cursor* cursor = m_server->cursor(); cursor != nullptr
+          && ((scratchpad != nullptr && cursor->isResizingWorkspace(scratchpad->workspace.get()))
+              || std::ranges::any_of(views, [&](const View* view) {
+                   return isCarried(view) || cursor->isResizingView(view);
+                 }))) {
+        cursor->resetMode();
       }
       for (View* view : views) {
-        refocusNeeded = restoreView(view, fallback, false) || refocusNeeded;
+        refocusNeeded = restoreView(view, fallback, false, nullptr, RestoreTransition::Snap) || refocusNeeded;
       }
       m_scratchpads.erase(name);
+      m_server->activation().forgetScratchpad(name);
     }
     for (const std::string& name : desired) {
       m_scratchpads.try_emplace(name);
