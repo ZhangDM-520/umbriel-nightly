@@ -2446,6 +2446,7 @@ namespace umbriel {
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
     for (const auto& state : m_outputs) {
+      state->rowSwitchedDuringClose = false;
       const WorkspaceGroup* group = state->output->workspaceGroup();
       if (group != nullptr && group->active() != nullptr) {
         animateRow(*state, static_cast<double>(group->active()->index()));
@@ -2585,14 +2586,15 @@ namespace umbriel {
     const bool warpCursor = m_pendingCursorWarp;
     m_pendingFocus = nullptr;
     m_pendingCursorWarp = false;
-    // The real trees stay hidden until teardown, so a workspace switch during the close runs as the row scroll. The
-    // close still ends with the zoom, so binds keep their timing; a row still travelling hands its offset and velocity
-    // to the real slide. beginClose retargets each row to the active workspace, so a row resting there is not carried.
+    // The real trees stay hidden until teardown, so a workspace switch triggered during the close runs as the row
+    // scroll and hands its remaining offset and velocity to the real slide when the zoom lands. A close that started
+    // both animations together (clicking another workspace) already faded the outgoing row out and must not resurrect
+    // its real tree for a spring tail (overview/floating_overhang_fade).
     std::vector<std::tuple<WorkspaceGroup*, double, double>> carried;
     for (const auto& state : m_outputs) {
       const AnimatedValue& row = state->rowScroll;
       WorkspaceGroup* group = state->output->workspaceGroup();
-      if (group != nullptr && row.animating() && row.from() != row.target()) {
+      if (state->rowSwitchedDuringClose && group != nullptr && row.animating() && row.from() != row.target()) {
         carried.emplace_back(group, std::clamp(row.current() - row.target(), -1.0, 1.0), row.velocity());
       }
     }
@@ -3035,6 +3037,7 @@ namespace umbriel {
     }
     if (m_closing) {
       m_pendingFocus = nullptr;
+      target->rowSwitchedDuringClose = true;
     }
     animateRow(*target, row);
     assignShortcuts();
