@@ -79,9 +79,11 @@ files = []
 
 # ==============================================================================
 # Appearance
-# Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
+# [appearance]
+# corner_shape = "smooth" # Or "circular" for plain circular arcs.
+
 # [appearance.drag_pill]
 # enabled = false
 # gap = 12
@@ -95,6 +97,7 @@ files = []
 # scroll_up = ""
 # scroll_down = ""
 
+# Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
 
@@ -225,6 +228,9 @@ numlock_toggle = true
 # Syntax: https://docs.noctalia.dev/umbriel/keybinds/
 # Actions: https://docs.noctalia.dev/umbriel/actions/
 [keybinds]
+
+# Remove an inherited binding (from defaults or an included file) without intercepting the key:
+# "Mod+Space" = "unbind"
 
 # Applications and session
 "Mod+Return" = { action = "spawn kitty", repeat = false }
