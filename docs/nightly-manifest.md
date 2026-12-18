@@ -2,7 +2,7 @@
 
 `nightly` is rebuilt, not appended to. Reset to `upstream/main`, merge the members below in this order with `--no-ff`, then commit this file last. This file exists only on `nightly`; drop it before any upstream-facing use.
 
-The 2026-12-17 manifest tracks 25 fork members and two upstream PRs on upstream `d58c4eb2`. Each member merged individually against the pinned base.
+The 2026-12-18 manifest tracks 23 fork members and two upstream PRs. `feat/g2-squircle-corners` and `fix/tiled-release-stacking` are retired after landing upstream; `perf/overview-local` is explicitly excluded. `fix/mod-hover-resize-zone` is the retained new remote member.
 
 | #  | Branch                                | PR          | Owner        | Note                                                                             |
 | -- | ------------------------------------- | ----------- | ------------ | -------------------------------------------------------------------------------- |
@@ -17,20 +17,18 @@ The 2026-12-17 manifest tracks 25 fork members and two upstream PRs on upstream 
 | 19 | `feat/scratchpad-drop-adopt`          | —           | `scratchpad` | **C11**                                                                          |
 | 31 | `rejected/scrolling-underfull-align`  | #713        | `layout`     | new member 2026-12-09; ships `underfull_strip = "start"` to the sibling fixtures |
 | 21 | `fix/floating-drag-restore-animation` | —           | `drag`       | rebased on #1023                                                                 |
-| 25 | `perf/overview-local`                 | —           | —            | **C19**                                                                          |
 | 30 | `xwayland-gtk-frame-extents`          | —           | —            | clean                                                                            |
-| 32 | `feat/g2-squircle-corners`            | #1113       | `render`     | G2 L4 corner coverage                                                            |
 | 34 | `fix/scratchpad-launcher-token`       | —           | `scratchpad` | **C20**                                                                          |
 | 35 | `feat/floating-drag-pill-inside`      | —           | `drag`       | —                                                                                |
 | 36 | `feat/floating-window-placement`      | —           | `layout`     | —                                                                                |
 | 37 | `feat/launcher-process-handoff`       | —           | —            | —                                                                                |
 | 39 | `fix/mixed-directional-focus`         | —           | `focus`      | —                                                                                |
 | 40 | `fix/overview-card-drag-navigation`   | —           | `overview`   | —                                                                                |
-| 41 | `fix/tiled-release-stacking`          | —           | `drag`       | —                                                                                |
 | 42 | `feat/tiled-corner-mask`              | —           | `render`     | —                                                                                |
 | 43 | `feat/titlebar-action-gestures`       | —           | `titlebar`   | —                                                                                |
 | 44 | `fix/declarative-cursor-resolution`   | —           | `input`      | —                                                                                |
 | 45 | `fix/overview-floating-overhang-fade` | —           | `overview`   | —                                                                                |
+| 46 | `fix/mod-hover-resize-zone`           | —           | `input`      | clean                                                                            |
 
 ## Upstream-PR
 
@@ -52,20 +50,18 @@ The 2026-12-17 manifest tracks 25 fork members and two upstream PRs on upstream 
 - `feat/scratchpad-drop-adopt` at `aa5c034436ccb2573108c173f31863ef8ae9899f`
 - `rejected/scrolling-underfull-align` at `0505e0c08cccf55a6ad8a12da2d6d751615e18e1`
 - `fix/floating-drag-restore-animation` at `bc684b734e8a4f0c6f6d60cd3c0da40a5f31956c`
-- `perf/overview-local` at `256fcf392cd472ae5a0bbf414c7fe219b0147d8a`
 - `xwayland-gtk-frame-extents` at `7600985d4ed3ef6290a0b64564ab214c5d5d95fd`
-- `feat/g2-squircle-corners` at `e9a973d20dd840168635e885e6f4e1a288d33d53`
 - `fix/scratchpad-launcher-token` at `dbc140f098fc4e72ed2b17e8e37ac53128da8592`
 - `feat/floating-drag-pill-inside` at `e963ebc0961b40c14cdd195718d8ce07e2052852`
 - `feat/floating-window-placement` at `a7f837c66b0c36f1ac76feacf35cf1089092f3d4`
 - `feat/launcher-process-handoff` at `65a85e4879191e63ba9e69c1ba495f0bbdf75a80`
 - `fix/mixed-directional-focus` at `ca74e4bc4a8f38698e621fed7afffc910cd8411c`
 - `fix/overview-card-drag-navigation` at `3eca7944849398e94eba28068da3c762d8d42671`
-- `fix/tiled-release-stacking` at `09c8c67ff63012fde10aac7a8af25a1fe1b0099c`
 - `feat/tiled-corner-mask` at `a238e48cd5fcc5c189514f6fd583f900697d75b6`
 - `feat/titlebar-action-gestures` at `18f1999ee0dd5816f64d7ce67509fbfcb35c885f`
 - `fix/declarative-cursor-resolution` at `b521fd310e52d1da098fabd5a2ecd7445d9f9a52`
 - `fix/overview-floating-overhang-fade` at `59b3eab2d87ce12128fd19c5450378e93144880d`
+- `fix/mod-hover-resize-zone` at `fc36f5daced147d58eba0213c6ea223269916068`
 - \#1172 at `f34581598e1ed9cdef759899e3b1e784085c1753`
 - \#1120 at `f17e3ea3827130b8e07ca74c73e8a123814455a7`
 
@@ -106,10 +102,6 @@ Do **not** widen `isCarried()` to cover resizing: it is also the admission and r
 
 Falsification, honestly reported: the drag half is pinned by `scratchpad/drag_pad_actions`; both resize halves are still unobserved.
 
-### C19 — 25 × 5, `src/overview/overview.cpp`
-
-The cached card layout keys on `view->presentedOpacity() * cardOpacity`, so live fades invalidate the cache as they change. Keep that opacity alongside the adaptive title-bar presentation update; the retired scratchpad transient-card lifecycle is not a retained nightly member.
-
 ### C20 — launcher activation and fractional-scale harness support
 
 The layer harness client includes and binds both protocols. Its registry handler keeps the fractional scale manager for scaled layers and XDG activation for inherited launcher token tests.
@@ -127,10 +119,6 @@ Compare title-bar and client alignment during the transition, then advance the f
 Keep the small- and large-radius glyph and control checks. Use a larger L4 contour for the outside-mask probes so they stay outside the frame above and below the title-bar seam at both scales.
 
 The standing backdrop helper and title-bar fill pixel sample are carried forward.
-
-### C24 — G2 corner source and downsample shader formatting
-
-`link_tex_program()` carries the G2 corner source buffer and the downsample flag together. Keep `sizeof(corner_src)` and pass `downsample` as the fifth `tex_frag_src` format argument.
 
 ### C25 — launcher process handoff and launch feedback
 
