@@ -97,4 +97,26 @@ if ((post_red > 0)); then
   exit 1
 fi
 
-echo "inactive workspace overhanging floating card fades smoothly on overview open and close (open=$open_red settled=$settled_red close=$close_red post=$post_red)"
+# Closing from WS 1 centred onto WS 2 with a spring row scroll that outlives the zoom: teardown must not hand the
+# remaining row tail to WorkspaceGroup::slideBegin() and flash WS 1's real tree back at full opacity.
+sed -i 's/^duration_ms = 1000$/duration_ms = 200/; /^workspace_curve = /d' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle
+
+"$UMBRIEL" clock-freeze
+# WS 1 preview spans x=[320, 960], y=[180, 540] at 0.5 zoom; (360, 650) hits WS 2's uncovered background below the gap.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 360 650 click 272 > /dev/null
+"$UMBRIEL" clock-advance 250
+grim "$SHOT"
+handoff_red=$(max_red "$SHOT")
+"$UMBRIEL" clock-resume
+"$UMBRIEL" settle
+if ((handoff_red > 0)); then
+  echo "WS 1 real tree flashed back in at full opacity after zoom landed: max_red=$handoff_red"
+  exit 1
+fi
+
+echo "inactive workspace overhanging floating card fades smoothly on overview open and close without handoff flash (open=$open_red settled=$settled_red close=$close_red post=$post_red handoff=$handoff_red)"
