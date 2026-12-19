@@ -232,16 +232,16 @@ namespace umbriel {
     outset = std::clamp(outset, 0, m_geometry.borderInset);
     const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset - outset));
     // Overlay bars still need the clip at radius == 0 so buttons stay inside short windows (contentHeight < h).
-    if (radius <= 0 && !m_geometry.titleBarIsOverlay) {
-      return {};
+    if (m_geometry.titleBarIsOverlay && radius <= 0) {
+      return {
+          .area =
+              {zoomed(-outset) - x, zoomed(-reservedHeight() - outset) - y, zoomed(m_geometry.contentWidth + 2 * outset),
+               zoomed(m_geometry.contentHeight + reservedHeight() + 2 * outset)},
+          .corners = corner_radii_all(0),
+          .inside = true,
+      };
     }
-    return {
-        .area =
-            {zoomed(-outset) - x, zoomed(-reservedHeight() - outset) - y, zoomed(m_geometry.contentWidth + 2 * outset),
-             zoomed(m_geometry.contentHeight + reservedHeight() + 2 * outset)},
-        .corners = corner_radii_all(radius),
-        .inside = true,
-    };
+    return umbriel::frameClip(m_geometry, {.top = reservedHeight()}, outset, x, y);
   }
 
   void SsdFrame::clipBuffer(wlr_scene_buffer* buffer) const {
