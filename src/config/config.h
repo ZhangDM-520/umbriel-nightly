@@ -1100,6 +1100,31 @@ namespace umbriel {
         TabOverflow overflow = TabOverflow::Scroll;
         bool operator==(const TabBar&) const = default;
       } tabBar;
+      struct DragPill {
+        bool enabled = false;
+        int gap = 12;
+        int length = 52;
+        int thickness = 6;
+        double opacity = 0.3;
+        double sensitivity = 1.0;
+        struct Edges {
+          bool top = true;
+          bool bottom = false;
+          bool left = false;
+          bool right = false;
+          bool operator==(const Edges&) const = default;
+        } edges;
+        std::optional<Keybind> doubleClick = [] {
+          Keybind bind;
+          bind.action = KeybindAction::ToggleMaximize;
+          return bind;
+        }();
+        std::optional<Keybind> middleClick;
+        std::optional<Keybind> rightClick;
+        std::optional<Keybind> scrollUp;
+        std::optional<Keybind> scrollDown;
+        bool operator==(const DragPill&) const = default;
+      } dragPill;
       bool preferNoCsd = true;
 
       int totalBorderWidth() const { return borderWidth + outerBorderWidth; }

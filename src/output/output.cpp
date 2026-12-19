@@ -2478,6 +2478,9 @@ namespace umbriel {
       m_workspaceGroup->refreshReveal();
     }
     updateFullscreenStack();
+    // Run after animations/reveal/fullscreen and before commitRenderedState() so live
+    // `wlr_scene_node_coords()` keeps pills locked to slides and snap-back animations.
+    m_server->syncDragPill();
     // Refresh after arrangement and animation so stacking and output transfers are current.
     const auto dimsBehind = [](const auto& rule) { return rule.dimBehind.value_or(0.0) > 0.0; };
     if (std::ranges::any_of(config().windowRules, dimsBehind)) {
