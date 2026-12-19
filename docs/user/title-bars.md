@@ -59,6 +59,13 @@ color_source_height = 1
 title_shadow = true
 title_contrast = true
 title_contrast_sample = false
+
+[appearance.title_bar.actions]
+double_click = "window-toggle-maximize"
+# middle_click = "window-close"
+# right_click = "window-toggle-floating"
+# scroll_up = "workspace-previous"
+# scroll_down = "workspace-next"
 ```
 
 | Key                     | Default                             | Description                                                                                                                         |
@@ -82,6 +89,16 @@ title_contrast_sample = false
 | `title_shadow`          | `true`                              | Dark edge under the title and around the button symbols, so they read on a bar of any colour.                                       |
 | `title_contrast`        | `true`                              | Reverse the title to black or white when its colour sits too close to the bar behind it.                                            |
 | `title_contrast_sample` | `false`                             | `"window"` samples the mirrored edge once per change so `title_contrast` can judge it; costs a readback.                            |
+
+Under `[appearance.title_bar.actions]`:
+
+| Key            | Default                    | Description                                                                                                |
+| -------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `double_click` | `"window-toggle-maximize"` | Action run on left double-click (`""` disables it). Uses the same [action](actions.md) syntax as keybinds. |
+| `middle_click` | unset                      | Action run on middle-click (`""` disables it).                                                             |
+| `right_click`  | unset                      | Action run on right-click (`""` disables it).                                                              |
+| `scroll_up`    | unset                      | Action run on vertical wheel up over the bar (`""` disables it).                                           |
+| `scroll_down`  | unset                      | Action run on vertical wheel down over the bar (`""` disables it).                                         |
 
 Changes apply to open windows on reload. Two of those settings are on by default and act on the title and symbol colors themselves: `title_shadow` draws a dark edge under the title and around the symbols, and `title_contrast` reverses a color that would sink into the bar, in every `color_source`; both are described below.
 
@@ -163,7 +180,7 @@ title_bar_buttons = ["close"]
 
 ## Using the title bar
 
-- Drag empty bar space to move the window; double-click it to maximize or restore.
+- Drag empty bar space to move the window; double-click, middle-click, right-click, and vertical wheel over empty bar space focus the window and run the configured action (`double_click` defaults to `window-toggle-maximize`).
 - Buttons act when released over the same button.
 - Floating windows also resize from their borders and corners, with or without a bar.
 - Windows in a [tab group](tab-groups.md) show the tab bar instead.
