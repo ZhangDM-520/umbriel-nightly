@@ -256,6 +256,8 @@ namespace umbriel {
     int titleBarHeight() const;
     int titleBarVisualHeight() const;
     bool titleBarIsOverlay() const { return m_titleBarIsOverlay; }
+    // The title bar, or the attached chrome, that shares this window's frame.
+    ChromeFrame chromeFrame() const;
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
