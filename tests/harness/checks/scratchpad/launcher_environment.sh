@@ -115,6 +115,20 @@ for transition in explicit replace expired; do
 done
 
 show_default
+request_token registered
+XDG_ACTIVATION_TOKEN="$token" "$UMBRIEL" launch-exec -- env -u XDG_ACTIVATION_TOKEN \
+  "$UMBRIEL_UNMAP_CLIENT" launcher-registered 300 200 > "$UMBRIEL_RUNTIME_DIR/launcher-registered.log" 2>&1 &
+wait_pad launcher-registered default || status=1
+XDG_ACTIVATION_TOKEN=invalid "$UMBRIEL" launch-exec -- /usr/bin/test 'one argument' = 'one argument' || status=1
+# A process that exits before connecting cannot leave a reusable registration.
+show_default
+request_token exited
+XDG_ACTIVATION_TOKEN="$token" "$UMBRIEL" launch-exec -- /usr/bin/true || status=1
+XDG_ACTIVATION_TOKEN="$token" "$UMBRIEL" launch-exec -- env -u XDG_ACTIVATION_TOKEN \
+  "$UMBRIEL_UNMAP_CLIENT" launcher-exited 300 200 > "$UMBRIEL_RUNTIME_DIR/launcher-exited.log" 2>&1 &
+wait_pad launcher-exited '<none>' || status=1
+
+show_default
 request_token cross-client
 XDG_ACTIVATION_TOKEN="$token" "$UMBRIEL_UNMAP_CLIENT" launcher-first 300 200 \
   > "$UMBRIEL_RUNTIME_DIR/launcher-first.log" 2>&1 &

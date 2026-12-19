@@ -5,14 +5,19 @@
 #include "server/ipc_commands.h"
 
 #include <array>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <print>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -313,6 +318,41 @@ namespace umbriel {
       return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
+  }
+
+  int runLaunchExec(char** argv) {
+    if (const char* token = std::getenv("XDG_ACTIVATION_TOKEN"); token != nullptr && *token != '\0') {
+      using namespace std::chrono_literals;
+      const nlohmann::json request{{"cmd", "register-launch-process"}, {"token", token}};
+      requestLine(request.dump() + "\n", std::chrono::steady_clock::now() + 150ms, Report::Silent);
+    }
+    int statusFd = -1;
+    if (const char* status = std::getenv("UMBRIEL_LAUNCH_EXEC_STATUS_FD"); status != nullptr) {
+      const std::string_view value(status);
+      int fd = -1;
+      const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), fd);
+      struct stat info{};
+      if (ec == std::errc{}
+          && end == value.data() + value.size()
+          && fd > STDERR_FILENO
+          && fstat(fd, &info) == 0
+          && S_ISFIFO(info.st_mode)
+          && fcntl(fd, F_SETFD, FD_CLOEXEC) == 0) {
+        statusFd = fd;
+      }
+      unsetenv("UMBRIEL_LAUNCH_EXEC_STATUS_FD");
+    }
+    execvp(argv[0], argv);
+    const int error = errno;
+    if (statusFd >= 0) {
+      ssize_t written;
+      do {
+        written = write(statusFd, &error, sizeof(error));
+      } while (written < 0 && errno == EINTR);
+    } else {
+      std::println(stderr, "error: cannot execute {}: {}", argv[0], std::strerror(error));
+    }
+    return error == ENOENT ? 127 : 126;
   }
 
   std::optional<nlohmann::json> queryIpcJson(std::string_view command, std::chrono::steady_clock::time_point deadline) {

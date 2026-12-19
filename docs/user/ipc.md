@@ -12,6 +12,12 @@ printf '{"cmd":"workspaces"}\n' | socat -t 5 STDIO "$UMBRIEL_SOCKET"
 
 Replies use `{"ok": ...}` or `{"err": "..."}`. Commands that take arguments send them as an `args` array of strings, one per command-line word.
 
+## Launch handoff
+
+Shell launchers can query `{"cmd":"capabilities"}`. An `ok.launch_exec` value of `true` indicates support for `umbriel launch-exec -- <program> [args...]`. Run it with the launcher's inherited `XDG_ACTIVATION_TOKEN` to record the launch process before the program opens its Wayland connection. The helper always attempts to execute the program, including when registration fails.
+
+A launcher that reports detached execution errors can pass a writable pipe descriptor in `UMBRIEL_LAUNCH_EXEC_STATUS_FD`. The helper marks the descriptor close-on-exec and writes a native `int` containing `errno` if execution fails.
+
 ## Queries
 
 | Request                                                                     | CLI                                                        |
