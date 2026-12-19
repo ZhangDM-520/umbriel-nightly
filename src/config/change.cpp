@@ -162,6 +162,17 @@ namespace umbriel {
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
     }
 
+    bool sameAppearanceChrome(const Config::Appearance& before, const Config::Appearance& after) {
+      if (before == after) {
+        return true;
+      }
+      Config::Appearance lhs = before;
+      Config::Appearance rhs = after;
+      lhs.dragPill = {};
+      rhs.dragPill = {};
+      return lhs == rhs;
+    }
+
     bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
       size_t beforeIndex = 0;
       size_t afterIndex = 0;
@@ -204,6 +215,13 @@ namespace umbriel {
     for (const auto& corner : config.hotCorners.corners) {
       if (corner.enabled && corner.action) {
         add(*corner.action);
+      }
+    }
+    const auto& dragPill = config.appearance.dragPill;
+    for (const auto& action :
+         {dragPill.doubleClick, dragPill.middleClick, dragPill.rightClick, dragPill.scrollUp, dragPill.scrollDown}) {
+      if (action) {
+        add(*action);
       }
     }
     std::ranges::sort(roots);
@@ -255,7 +273,7 @@ namespace umbriel {
         .sceneBlur = sceneBlur,
         // [colors] owns the border, backdrop, insert-hint, and shadow colors, so
         // any color edit refreshes window chrome.
-        .viewChrome = before.appearance != after.appearance
+        .viewChrome = !sameAppearanceChrome(before.appearance, after.appearance)
             || before.colors != after.colors
             || before.windowRules != after.windowRules
             || focusAppearance,

@@ -202,10 +202,7 @@ namespace umbriel {
         hideSlot(slot, edge);
         continue;
       }
-      if (slot.visible
-          && !targetChanged
-          && slot.layout.has_value()
-          && boxEqual(slot.layout->visual, layout->visual)) {
+      if (slot.visible && !targetChanged && slot.layout.has_value() && boxEqual(slot.layout->visual, layout->visual)) {
         placeSlotAbove(slot, focusedView);
         applyVisual(slot, slot.layout->visual);
         applyColor(slot, edge);

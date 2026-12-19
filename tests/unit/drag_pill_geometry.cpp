@@ -39,7 +39,8 @@ UMBRIEL_TEST(insideEdgePlacementOrientsAndInsetsFromContentEdge) {
 
 UMBRIEL_TEST(hitBoxStaysInsideContentAndTinyWindowReturnsNullopt) {
   const wlr_box content{100, 100, 300, 200};
-  const auto top = umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Top, {.length = 52, .thickness = 6, .gap = 0});
+  const auto top =
+      umbriel::computeDragPillForEdge(content, umbriel::DragPillEdge::Top, {.length = 52, .thickness = 6, .gap = 0});
   CHECK(top.has_value());
   CHECK(top->hit.y >= content.y);
   CHECK(top->hit.x >= content.x);

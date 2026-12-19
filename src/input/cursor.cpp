@@ -252,7 +252,11 @@ namespace umbriel {
   }
 
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
-  void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
+  void Cursor::resetWheelAccumulation() {
+    m_wheelAccum[0] = m_wheelAccum[1] = 0;
+    m_dragPillWheelAccum = 0.0;
+    m_dragPillWheelView = nullptr;
+  }
 
   void Cursor::handleDataDragStarted() {
     m_server->notePointerHover(nullptr);
@@ -1224,6 +1228,8 @@ namespace umbriel {
         const int axis = overviewVertical ? 0 : 1;
         const double factor =
             overviewVertical ? config().overview.scrollFactorVertical : config().overview.scrollFactorHorizontal;
+        m_dragPillWheelAccum = 0.0;
+        m_dragPillWheelView = nullptr;
         m_wheelAccum[axis] +=
             (event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0)
             * factor;
@@ -1241,38 +1247,6 @@ namespace umbriel {
     if (Overview* overview = m_server->overview()) {
       overview->cancelNavigation();
     }
-    if (effective == 0
-        && isVertical
-        && (event->delta != 0 || event->delta_discrete != 0)
-        && isPassthrough()
-        && !m_server->sessionLocked()
-        && m_server->exclusiveKeyboardLayer() == nullptr
-        && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
-      // Sync before hit-testing so wheel events between frames cannot hit stale geometry or a destroyed `View*`.
-      m_server->syncDragPill();
-      if (DragPill* pill = m_server->dragPillOrNull();
-          pill != nullptr
-          && pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
-          && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, pill->targetView())) {
-        const auto& pillCfg = config().appearance.dragPill;
-        const auto& action = eventDir == WheelDirection::Up ? pillCfg.scrollUp : pillCfg.scrollDown;
-        if (action) {
-          const Keybind bind = *action;
-          const double step =
-              event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
-          double& accumulated = m_wheelAccum[0];
-          if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
-            accumulated = 0.0;
-          }
-          accumulated += step;
-          while (std::abs(accumulated) >= 1.0) {
-            m_server->executeAction(bind);
-            accumulated -= std::copysign(1.0, accumulated);
-          }
-          return;
-        }
-      }
-    }
     // Arm only when a bind matches this exact direction and modifier set.
     bool armed = false;
     for (const Keybind& bind : config().keybinds) {
@@ -1289,8 +1263,15 @@ namespace umbriel {
     const int orientation = isVertical ? 0 : 1;
     // An unmodified wheel over a tab bar steps through its tabs.
     if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
+      m_dragPillWheelAccum = 0.0;
+      m_dragPillWheelView = nullptr;
       return;
     }
+    if (!armed && effective == 0 && isVertical && scrollDragPill(event, eventDir == WheelDirection::Up)) {
+      return;
+    }
+    m_dragPillWheelAccum = 0.0;
+    m_dragPillWheelView = nullptr;
     if (!armed) {
       m_wheelAccum[orientation] = 0;
       wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
@@ -1345,6 +1326,79 @@ namespace umbriel {
       accumulated -= direction;
       if (View* target = workspace->tabs().stepFrom(hit->tab, direction)) {
         m_server->focusView(target, FocusReason::PointerPress);
+      }
+    }
+    return true;
+  }
+
+  bool Cursor::scrollDragPill(const wlr_pointer_axis_event* event, bool up) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if ((event->delta == 0 && event->delta_discrete == 0)
+        || !isPassthrough()
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || pointerFocusPinned()
+        || seat->drag != nullptr
+        || wlr_seat_pointer_has_grab(seat)) {
+      return false;
+    }
+    const auto& pillCfg = config().appearance.dragPill;
+    const auto& action = up ? pillCfg.scrollUp : pillCfg.scrollDown;
+    if (!action) {
+      return false;
+    }
+    // Sync before hit-testing so wheel events between frames cannot hit stale geometry or a destroyed `View*`.
+    m_server->syncDragPill();
+    DragPill* pill = m_server->dragPillOrNull();
+    if (pill == nullptr || !pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()) {
+      return false;
+    }
+    View* target = pill->targetView();
+    if (!isDragPillUncoveredAt(m_cursor->x, m_cursor->y, target)) {
+      return false;
+    }
+    if (m_dragPillWheelView != target) {
+      m_dragPillWheelAccum = 0.0;
+      m_dragPillWheelView = target;
+    }
+    const Keybind bind = *action;
+    const double step =
+        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+    double& accumulated = m_dragPillWheelAccum;
+    if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+      accumulated = 0.0;
+    }
+    accumulated += step;
+    const int notches = static_cast<int>(std::abs(accumulated));
+    if (notches > 0) {
+      accumulated -= std::copysign(static_cast<double>(notches), accumulated);
+      for (int i = 0; i < notches; ++i) {
+        if (i > 0) {
+          if (!isPassthrough()
+              || m_server->sessionLocked()
+              || m_server->exclusiveKeyboardLayer() != nullptr
+              || (m_server->overview() != nullptr && m_server->overview()->active())
+              || pointerFocusPinned()
+              || seat->drag != nullptr
+              || wlr_seat_pointer_has_grab(seat)) {
+            break;
+          }
+          m_server->syncDragPill();
+          DragPill* currentPill = m_server->dragPillOrNull();
+          if (currentPill == nullptr
+              || currentPill->targetView() != target
+              || !currentPill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+              || !isDragPillUncoveredAt(m_cursor->x, m_cursor->y, target)) {
+            break;
+          }
+        }
+        if (target->blocked()
+            || !target->inputDelegate()->acceptsKeyboardFocus()
+            || seat->keyboard_state.focused_surface != target->inputDelegate()->rootSurface()) {
+          break;
+        }
+        m_server->executeAction(bind);
       }
     }
     return true;

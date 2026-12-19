@@ -113,17 +113,16 @@ namespace umbriel {
     registry::Field<T> optionalActionField(
         std::string_view name, std::optional<Keybind> T::* member, std::string_view defaultAction = {}
     ) {
-      auto reader = [member](
-                        const toml::node& node, const std::string& path, T& target, registry::ReadContext& context
-                    ) {
-        if (const auto value = node.value<std::string>(); value && value->empty()) {
-          target.*member = std::nullopt;
-          return;
-        }
-        if (auto bind = parseActionKey(node, path, context.loaded)) {
-          target.*member = std::move(*bind);
-        }
-      };
+      auto reader =
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            if (const auto value = node.value<std::string>(); value && value->empty()) {
+              target.*member = std::nullopt;
+              return;
+            }
+            if (auto bind = parseActionKey(node, path, context.loaded)) {
+              target.*member = std::move(*bind);
+            }
+          };
       if (defaultAction.empty()) {
         return registry::custom<T>(name, registry::KeyDescription("string").withFormat("action"), std::move(reader));
       }

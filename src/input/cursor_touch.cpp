@@ -93,11 +93,17 @@ namespace umbriel {
     }
 
     if (!m_server->sessionLocked() && m_server->exclusiveKeyboardLayer() == nullptr) {
-      if (isPassthrough()) {
+      if (isPassthrough()
+          && !m_touchPillId
+          && !m_touchEmulatedId
+          && !pointerFocusPinned()
+          && m_server->seat()->wlr()->drag == nullptr
+          && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
         m_server->syncDragPill();
         if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
           if (const auto edge = pill->hitTestEdge(lx, ly)) {
-            if (View* target = pill->targetView(); target != nullptr && layer == nullptr && view == target) {
+            if (View* target = pill->targetView();
+                target != nullptr && !target->blocked() && layer == nullptr && view == target) {
               const auto& pillCfg = config().appearance.dragPill;
               m_server->focusView(target, FocusReason::PointerPress);
               const double dx = lx - m_lastPillClick.x;
@@ -107,7 +113,17 @@ namespace umbriel {
                   && event->time_msec - m_lastPillClick.timeMsec <= kDoubleClickMsec
                   && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
                 m_lastPillClick = {};
-                m_server->executeAction(*pillCfg.doubleClick);
+                if (pillCfg.doubleClick->action == KeybindAction::ToggleMaximize) {
+                  const bool wasMaximized =
+                      target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+                  target->setMaximizedLikeClientRequest(!wasMaximized);
+                } else if (
+                    !target->blocked()
+                    && target->inputDelegate()->acceptsKeyboardFocus()
+                    && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+                ) {
+                  m_server->executeAction(*pillCfg.doubleClick);
+                }
                 return;
               }
               m_lastPillClick = {.timeMsec = event->time_msec, .x = lx, .y = ly, .view = target};

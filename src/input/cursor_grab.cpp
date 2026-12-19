@@ -621,8 +621,7 @@ namespace umbriel {
       return;
     }
     const auto [pointerX, pointerY] = effectiveDragPointer(*grab);
-    Output* output =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), pointerX, pointerY));
+    Output* output = m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), pointerX, pointerY));
     if (output == nullptr || output->workspaceGroup() == nullptr) {
       clearDropZonePreview();
       return;
@@ -1071,6 +1070,10 @@ namespace umbriel {
     }
     if (m_lastPillClick.view == view) {
       m_lastPillClick = {};
+    }
+    if (m_dragPillWheelView == view) {
+      m_dragPillWheelView = nullptr;
+      m_dragPillWheelAccum = 0.0;
     }
     if (m_lastTiledEdgeClick.view == view) {
       m_lastTiledEdgeClick = {};

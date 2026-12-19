@@ -41,9 +41,7 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
-    bool animatesOn(const Output* output) const override {
-      return m_output == output && hasActiveAnimations();
-    }
+    bool animatesOn(const Output* output) const override { return m_output == output && hasActiveAnimations(); }
 
   private:
     struct Slot {

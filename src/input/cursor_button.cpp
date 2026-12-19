@@ -350,7 +350,7 @@ namespace umbriel {
   }
 
   bool Cursor::isDragPillUncoveredAt(double x, double y, const View* target) const {
-    if (target == nullptr) {
+    if (target == nullptr || target->blocked()) {
       return false;
     }
     wlr_surface* surface = nullptr;
@@ -383,7 +383,12 @@ namespace umbriel {
                 m_lastPillClick = {};
                 clearPointerFocus();
                 m_server->focusView(target, FocusReason::PointerPress);
-                m_server->executeAction(*action);
+                if (!target->blocked()
+                    && target->inputDelegate()->acceptsKeyboardFocus()
+                    && m_server->seat()->wlr()->keyboard_state.focused_surface
+                        == target->inputDelegate()->rootSurface()) {
+                  m_server->executeAction(*action);
+                }
                 m_swallowedButtons.push_back(button);
                 return true;
               }
@@ -397,7 +402,17 @@ namespace umbriel {
                   && timeMsec - m_lastPillClick.timeMsec <= kDoubleClickMsec
                   && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
                 m_lastPillClick = {};
-                m_server->executeAction(*pillCfg.doubleClick);
+                if (pillCfg.doubleClick->action == KeybindAction::ToggleMaximize) {
+                  const bool wasMaximized =
+                      target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+                  target->setMaximizedLikeClientRequest(!wasMaximized);
+                } else if (
+                    !target->blocked()
+                    && target->inputDelegate()->acceptsKeyboardFocus()
+                    && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+                ) {
+                  m_server->executeAction(*pillCfg.doubleClick);
+                }
                 m_swallowedButtons.push_back(button);
                 return true;
               }
@@ -406,7 +421,9 @@ namespace umbriel {
               const bool maximized =
                   target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
               if (!maximized
-                  && beginMove(target, button, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true})) {
+                  && beginMove(
+                      target, button, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true}
+                  )) {
                 pill->beginDrag(*edge);
                 m_server->syncDragPill();
                 return true;

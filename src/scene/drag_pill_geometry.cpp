@@ -29,8 +29,7 @@ namespace umbriel {
         visual.y = std::clamp(contentBox.y + gap, contentBox.y, contentBox.y + contentBox.height - visual.height);
       } else {
         visual.y = std::clamp(
-            contentBox.y + contentBox.height - gap - visual.height,
-            contentBox.y,
+            contentBox.y + contentBox.height - gap - visual.height, contentBox.y,
             contentBox.y + contentBox.height - visual.height
         );
       }
@@ -51,8 +50,7 @@ namespace umbriel {
         visual.x = std::clamp(contentBox.x + gap, contentBox.x, contentBox.x + contentBox.width - visual.width);
       } else {
         visual.x = std::clamp(
-            contentBox.x + contentBox.width - gap - visual.width,
-            contentBox.x,
+            contentBox.x + contentBox.width - gap - visual.width, contentBox.x,
             contentBox.x + contentBox.width - visual.width
         );
       }
