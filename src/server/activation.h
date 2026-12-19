@@ -52,6 +52,7 @@ namespace umbriel {
     struct StartupWindow;
     struct TokenWatch;
     void clearStartupWindow(wl_client* client);
+    wlr_xdg_activation_token_v1* launcherScratchpadToken(const std::string& name) const;
     bool claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token, bool fallback = false);
     void clearPendingFeedback(TokenWatch& watch);
     void scheduleFeedbackTimer() const;

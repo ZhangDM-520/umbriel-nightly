@@ -6,33 +6,33 @@ The 2026-12-19 manifest tracks 20 fork members and one upstream PR. `feat/scratc
 
 This replay starts from `upstream/main` at `34c6ef0820ada24ad8127f545ea5168ee01b6edc`.
 
-| #  | Branch                                | PR          | Owner        | Note                                                                             |
-| -- | ------------------------------------- | ----------- | ------------ | -------------------------------------------------------------------------------- |
-| 27 | `title-bar-overlay`                   | —           | `titlebar`   | clean; base of the overlay stack                                                 |
-| 5  | `rejected/titlebar-adaptive-color`    | closed #735 | `titlebar`   | stacked on 27                                                                    |
-| 6  | `render-scale`                        | #573        | `render`     | clean                                                                            |
-| 7  | `downsample-box`                      | #575        | `render`     | clean; stacked on 6                                                              |
-| 14 | `feat/resize-physics`                 | —           | `drag`       | clean; ships `drag/resize_physics`                                               |
-| 17 | `feat/scratchpad-restore-fade`        | —           | `scratchpad` | **C9**                                                                           |
-| 19 | `feat/scratchpad-drop-adopt`          | —           | `scratchpad` | **C11**                                                                          |
-| 31 | `rejected/scrolling-underfull-align`  | closed #713 | `layout`     | ships `underfull_strip = "start"` to the sibling fixtures                        |
-| 21 | `fix/floating-drag-restore-animation` | —           | `drag`       | clean                                                                            |
-| 30 | `xwayland-gtk-frame-extents`          | —           | —            | clean                                                                            |
-| 34 | `fix/scratchpad-launcher-token`       | —           | `scratchpad` | **C20**                                                                          |
-| 35 | `feat/floating-drag-pill-inside`      | —           | `drag`       | **C26**                                                                          |
-| 36 | `feat/floating-window-placement`      | —           | `layout`     | clean                                                                            |
-| 37 | `feat/launcher-process-handoff`       | —           | —            | comment union in `activation.cpp`                                                |
-| 39 | `fix/mixed-directional-focus`         | —           | `focus`      | clean                                                                            |
-| 40 | `fix/overview-card-drag-navigation`   | —           | `overview`   | clean                                                                            |
-| 42 | `feat/tiled-corner-mask`              | —           | `render`     | clean                                                                            |
-| 43 | `feat/titlebar-action-gestures`       | —           | `titlebar`   | **C27**                                                                          |
-| 45 | `fix/overview-floating-overhang-fade` | —           | `overview`   | clean                                                                            |
-| 46 | `fix/mod-hover-resize-zone`           | —           | `input`      | clean                                                                            |
+| #  | Branch                                | PR          | Owner        | Note                                                      |
+| -- | ------------------------------------- | ----------- | ------------ | --------------------------------------------------------- |
+| 27 | `title-bar-overlay`                   | —           | `titlebar`   | clean; base of the overlay stack                          |
+| 5  | `rejected/titlebar-adaptive-color`    | closed #735 | `titlebar`   | stacked on 27                                             |
+| 6  | `render-scale`                        | #573        | `render`     | clean                                                     |
+| 7  | `downsample-box`                      | #575        | `render`     | clean; stacked on 6                                       |
+| 14 | `feat/resize-physics`                 | —           | `drag`       | clean; ships `drag/resize_physics`                        |
+| 17 | `feat/scratchpad-restore-fade`        | —           | `scratchpad` | **C9**                                                    |
+| 19 | `feat/scratchpad-drop-adopt`          | —           | `scratchpad` | **C11**                                                   |
+| 31 | `rejected/scrolling-underfull-align`  | closed #713 | `layout`     | ships `underfull_strip = "start"` to the sibling fixtures |
+| 21 | `fix/floating-drag-restore-animation` | —           | `drag`       | clean                                                     |
+| 30 | `xwayland-gtk-frame-extents`          | —           | —            | clean                                                     |
+| 34 | `fix/scratchpad-launcher-token`       | —           | `scratchpad` | **C20**                                                   |
+| 35 | `feat/floating-drag-pill-inside`      | —           | `drag`       | **C26**                                                   |
+| 36 | `feat/floating-window-placement`      | —           | `layout`     | clean                                                     |
+| 37 | `feat/launcher-process-handoff`       | —           | —            | comment union in `activation.cpp`                         |
+| 39 | `fix/mixed-directional-focus`         | —           | `focus`      | clean                                                     |
+| 40 | `fix/overview-card-drag-navigation`   | —           | `overview`   | clean                                                     |
+| 42 | `feat/tiled-corner-mask`              | —           | `render`     | clean                                                     |
+| 43 | `feat/titlebar-action-gestures`       | —           | `titlebar`   | **C27**                                                   |
+| 45 | `fix/overview-floating-overhang-fade` | —           | `overview`   | clean                                                     |
+| 46 | `fix/mod-hover-resize-zone`           | —           | `input`      | clean                                                     |
 
 ## Upstream-PR
 
-| PR    | Ref                | Note |
-| ----- | ------------------ | ---- |
+| PR    | Ref                | Note    |
+| ----- | ------------------ | ------- |
 | #1120 | `upstream/pr/1120` | **C25** |
 
 ## Pinned inputs

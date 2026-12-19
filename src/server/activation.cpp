@@ -118,17 +118,6 @@ namespace umbriel {
       return {};
     }
 
-    wlr_xdg_activation_token_v1* launcherScratchpadToken(wlr_xdg_activation_v1* activation, const std::string& name) {
-      if (name.empty()) {
-        return nullptr;
-      }
-      auto* token = wlr_xdg_activation_v1_find_token(activation, name.c_str());
-      const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
-      return watch != nullptr && watch->layerShellLaunch && !watch->launchClaimed && !watch->launchScratchpad.empty()
-          ? token
-          : nullptr;
-    }
-
   } // namespace
 
   struct Activation::StartupWindow {
@@ -177,6 +166,17 @@ namespace umbriel {
     std::string launchWorkspaceId;
     wl_listener destroy{};
   };
+
+  wlr_xdg_activation_token_v1* Activation::launcherScratchpadToken(const std::string& name) const {
+    if (name.empty()) {
+      return nullptr;
+    }
+    auto* token = wlr_xdg_activation_v1_find_token(m_activation, name.c_str());
+    const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+    return watch != nullptr && watch->layerShellLaunch && !watch->launchClaimed && !watch->launchScratchpad.empty()
+        ? token
+        : nullptr;
+  }
 
   Activation::Activation(Server& server, wl_display* display)
       : m_server(server), m_activation(wlr_xdg_activation_v1_create(display)) {
@@ -613,7 +613,7 @@ namespace umbriel {
     // Defer inherited XDG_ACTIVATION_TOKEN claims until first map so an explicit activation request can claim the
     // destination earlier (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
-    if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
+    if (launcherScratchpadToken(tokenName) != nullptr) {
       view.m_inheritedActivationToken = std::move(tokenName);
     }
   }
@@ -641,8 +641,7 @@ namespace umbriel {
         }
       }
     }
-    if (auto* token = launcherScratchpadToken(m_activation, tokenName);
-        token != nullptr && claimLaunchOrigin(view, token, true)) {
+    if (auto* token = launcherScratchpadToken(tokenName); token != nullptr && claimLaunchOrigin(view, token, true)) {
       return;
     }
 
@@ -746,7 +745,7 @@ namespace umbriel {
   }
 
   bool Activation::registerLaunchProcess(const std::string& tokenName, int socket) {
-    auto* token = launcherScratchpadToken(m_activation, tokenName);
+    auto* token = launcherScratchpadToken(tokenName);
     auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
     const auto* pads = m_server.scratchpadManager();
     // Pin the live peer via pidfd once per token so an exited process cannot leave a reusable registration
