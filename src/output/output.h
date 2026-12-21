@@ -51,6 +51,7 @@ namespace umbriel {
   class View;
   class WorkspaceGroup;
   struct OutputIdentity;
+  struct Config;
   struct OutputRule;
 
   class Output {
@@ -90,6 +91,8 @@ namespace umbriel {
     bool hasFullscreenViewOnAnyWorkspace() const;
     // Fullscreen stacking and top-layer keyboard priority share the same presentation state.
     bool fullscreenAboveTopLayer() const { return m_fullscreenAboveTopLayer; }
+    bool topLayerAboveScratchpad() const { return m_topLayerAboveScratchpad; }
+    void setTopLayerAboveScratchpad(bool above);
 
     void arrangeLayers();
     // Record that something on this output became stale; flushed at the top of the next frame. Schedules that frame, so
@@ -117,6 +120,9 @@ namespace umbriel {
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
     [[nodiscard]] bool applyOutputState();
+    void stagePreview(const Config& candidate);
+    void stageRollback();
+    void finishPreview();
     // Adopt a successfully committed wlr-output-management state in two
     // phases. Logical state changes first so callbacks cannot revive a
     // disabled output, then layout membership changes after transient UI has
@@ -309,6 +315,9 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     wlr_output* m_output = nullptr;
+    struct Preview;
+    std::unique_ptr<Preview> m_preview;
+    const OutputRule* outputRule() const;
     float m_defaultScale = 1.0F;
     std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
     std::optional<float> m_runtimeSdrWhite;
@@ -350,6 +359,7 @@ namespace umbriel {
     bool m_softwareCursorLocked = false;
     bool m_animationRenderLocked = false;
     bool m_fullscreenAboveTopLayer = false;
+    bool m_topLayerAboveScratchpad = false;
     CursorPlaneState m_lastCursorPlane{};
 #ifdef UMBRIEL_HARNESS
     std::optional<CursorPlaneState> m_syntheticPlaneCursor;

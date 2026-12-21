@@ -370,6 +370,7 @@ namespace umbriel {
         group->cancelReveal();
       }
     }
+    m_screenshots.cancel();
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     effectRegistry().prepare(m_renderer);
@@ -891,6 +892,9 @@ namespace umbriel {
       // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
       wlr_output_set_name(output, m_pendingOutputName.c_str());
     }
+    if (m_ipc) {
+      m_ipc->cancelOutputPreview();
+    }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
@@ -944,9 +948,11 @@ namespace umbriel {
     }
   }
 
-  void Server::onLayerKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
+  void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
-    self = wl_container_of(listener, self, m_layerKeyboardFocusChange);
+    self = wl_container_of(listener, self, m_keyboardFocusChange);
+    // wlroots updates keyboard_state.focused_surface before emitting focus_change.
+    self->cursor()->syncConstraintWithKeyboardFocus();
     self->scheduleIpcLayersEvent();
   }
 

@@ -1589,9 +1589,7 @@ namespace umbriel {
       }
     }
 
-    if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
-      protocol->notifyViewIconChanged(*this);
-    }
+    notifyIconChanged();
   }
 
   void View::syncXwaylandIcon() {
@@ -1607,6 +1605,15 @@ namespace umbriel {
       return;
     }
     m_xwaylandIconSize = size;
+    notifyIconChanged();
+  }
+
+  void View::notifyIconChanged() {
+    static uint64_t nextSerial = 0;
+    m_iconSerial = ++nextSerial;
+    if (Overview* overview = m_server->overview()) {
+      overview->refreshSwitcherIcons();
+    }
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);
     }
