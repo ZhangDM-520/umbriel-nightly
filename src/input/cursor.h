@@ -188,6 +188,7 @@ namespace umbriel {
     bool isPassthrough() const;
     bool canCaptureInput() const;
     void setInputCaptured(bool captured);
+    void updateRegionCursor();
     View* grabbedView() const;
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.
@@ -252,6 +253,9 @@ namespace umbriel {
     void cancelLayoutInteraction();
     void handleNewConstraint(wlr_pointer_constraint_v1* constraint);
     void clearConstraint();
+    // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
+    // when that focus changes so a background game cannot trap the pointer.
+    void syncConstraintWithKeyboardFocus();
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -270,9 +274,6 @@ namespace umbriel {
     View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
-    // Compositor-owned cursor override for grabs the Cursor does not track
-    // (overview drag). nullptr restores the client cursor.
-    void overrideCursor(const char* name) { setCompositorCursor(name); }
     bool compositorOwnsCursor() const { return m_compositorOwnsCursor; }
 #ifdef UMBRIEL_HARNESS
     struct RenderedCursorStateForTest {
