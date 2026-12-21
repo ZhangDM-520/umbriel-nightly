@@ -1140,6 +1140,8 @@ namespace umbriel {
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 800.0}};
         double dim = 0.8;
         bool blur = false;
+        // Backdrop blur strength, 0.0-1.0.
+        double blurStrength = 1.0;
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
 
@@ -1282,6 +1284,17 @@ namespace umbriel {
         bool workspaceStrip = true;
         bool operator==(const Spread&) const = default;
       } spread;
+      struct Switcher {
+        std::string style = "carousel";
+        bool mru = false;
+        bool showCaption = true;
+        bool showCount = true;
+        bool showAppIcon = true;
+        bool colorizeIcons = false;
+        bool showAllOutputs = true;
+        bool currentWorkspaceOnly = false;
+        bool operator==(const Switcher&) const = default;
+      } switcher;
       bool operator==(const Overview&) const = default;
     } overview;
 
@@ -1358,6 +1371,17 @@ namespace umbriel {
       bool skipEmpty = false;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
+
+    struct Screenshot {
+      bool freezeScreen = true;
+      bool confirmRegion = true;
+      bool showRegionHint = true;
+      bool showRegionDimensions = true;
+      std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
+      bool copyToClipboard = true;
+      bool saveToFile = true;
+      bool operator==(const Screenshot&) const = default;
+    } screenshot;
 
     struct ScreenCast {
       // Allow target-changing actions immediately. By default, the first such

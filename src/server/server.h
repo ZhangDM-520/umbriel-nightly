@@ -15,6 +15,7 @@
 #include "server/focus.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
+#include "server/screenshot.h"
 #include "view/registry.h"
 
 #include <array>
@@ -326,11 +327,19 @@ namespace umbriel {
     // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
+    bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.capture(*this, bind, error); }
+    bool selectingRegion() const { return m_screenshots.selecting(); }
+    void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
+    void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
+    void regionAxis(double delta) { m_screenshots.axis(delta); }
+    const char* regionMotion() { return m_screenshots.motion(); }
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
-        std::string_view scratchpad = {}
+        std::string_view scratchpad = {}, int stdinFd = -1
     );
     void handleConfigReload(const ConfigReloadResult& result);
+    [[nodiscard]] bool applyOutputPreview();
+    void acceptOutputPreview(ConfigReloadResult result);
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
@@ -588,7 +597,7 @@ namespace umbriel {
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
-    void applyConfig(const ConfigEffects& effects);
+    bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
     void clearNormalFocus() { m_focus.clearNormalFocus(); }
     void setLockBlankEnabled(bool enabled);
@@ -624,6 +633,7 @@ namespace umbriel {
       wl_listener destroy{};
     };
 
+    Screenshots m_screenshots;
     wl_display* m_display = nullptr;
     wl_protocol_logger* m_protocolLogger = nullptr;
     std::unique_ptr<BackendManager> m_backendManager;
