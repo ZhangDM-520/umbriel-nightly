@@ -146,6 +146,7 @@ namespace umbriel {
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
     const std::string& iconName() const { return m_iconName; }
+    uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
     static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
@@ -703,6 +704,7 @@ namespace umbriel {
     // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
     void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
     void applyPendingXdgToplevelIcon();
+    void notifyIconChanged();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -1134,6 +1136,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    uint64_t m_iconSerial = 0;
     std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
@@ -1340,6 +1343,7 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    std::optional<int64_t> m_lastBackgroundTickMsec;
     bool m_clientBlurRequested = false;
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;

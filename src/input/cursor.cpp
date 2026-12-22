@@ -1129,20 +1129,49 @@ namespace umbriel {
     processButton(&event->pointer->base, event->time_msec, event->button, event->state);
   }
 
-  bool Cursor::canCaptureInput() const {
+  bool Cursor::readyForCapture() const {
     const wlr_seat* seat = m_server->seat()->wlr();
+    const auto* overview = m_server->overview();
     return isPassthrough()
+        && m_ssdButtonPress.view == nullptr
         && m_activeConstraint == nullptr
         && !m_server->gestures()->movingContent()
         && seat->pointer_state.button_count == 0
         && seat->drag == nullptr
-        && seat->keyboard_state.grab == seat->keyboard_state.default_grab
         && wl_list_empty(&seat->touch_state.touch_points)
         && !m_server->sessionLocked()
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && (m_server->overview() == nullptr || !m_server->overview()->active());
+        && (overview == nullptr || !overview->hasInputGrab());
+  }
+
+  bool Cursor::canCaptureInput() const {
+    // Keep input local for the entire overview, including idle periods between interactions.
+    return readyForCapture()
+        && (m_server->overview() == nullptr || !m_server->overview()->active())
+        && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
+  }
+
+  bool Cursor::canStartSelection() const {
+    auto* seat = m_server->seat()->wlr();
+    const auto* capture = m_server->inputCapture();
+    // Local selectors consume events before dispatch, leaving an idle view or popup grab intact.
+    return readyForCapture()
+        && (capture == nullptr || !capture->active())
+        && ((!wlr_seat_pointer_has_grab(seat) && !wlr_seat_keyboard_has_grab(seat)) || m_server->hasPopupGrab());
+  }
+
+  void Cursor::updateRegionCursor() {
+    if (m_server->selectingRegion()) {
+      cancelHotCorner();
+      clearPointerFocus();
+      noteActivity();
+      setCompositorCursor(m_server->regionMotion());
+    } else {
+      setCompositorCursor(nullptr);
+      refreshPointerFocus();
+    }
   }
 
   void Cursor::setInputCaptured(bool captured) {
@@ -1158,6 +1187,13 @@ namespace umbriel {
 
   void Cursor::handleAxis(void* data) {
     auto* event = static_cast<wlr_pointer_axis_event*>(data);
+    if (m_server->selectingRegion()) {
+      m_server->notifyInputActivity();
+      if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+        m_server->regionAxis(event->delta != 0 ? event->delta : event->delta_discrete / 8.0);
+      }
+      return;
+    }
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       m_server->notifyIdleActivity();
       if (m_server->physicalInputDevice(&event->pointer->base)) {
@@ -1193,15 +1229,16 @@ namespace umbriel {
                                        && bind.wheel == eventDir
                                        && effective == (bind.modifiers | (bind.useMod ? m_server->modKey() : 0));
                                  });
-    // Shift maps vertical wheel travel onto the horizontal axis. Explicit bindings and panels keep their input.
-    if (Overview* overview = m_server->overview();
-        overview != nullptr && overview->active() && (effective == 0 || (shiftWheel && !boundShiftWheel))) {
+    // Shift maps vertical wheel travel onto the horizontal axis. The switcher owns scrolling even with Alt held.
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && overview->active()
+        && (overview->switching() || effective == 0 || (shiftWheel && !boundShiftWheel))) {
       double sx = 0;
       double sy = 0;
       wlr_surface* surface = nullptr;
       LayerSurface* layer = nullptr;
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (!overviewPassthroughLayer(layer)) {
+      if (overview->switching() || !overviewPassthroughLayer(layer)) {
         if (!overview->interactive()) {
           return;
         }
@@ -1323,6 +1360,10 @@ namespace umbriel {
   }
 
   void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange) {
+    if (m_server->selectingRegion()) {
+      setCompositorCursor(m_server->regionMotion());
+      return;
+    }
     updateHotCorner();
     forwardEffectPointer();
     if (const wlr_drag* drag = m_server->seat()->wlr()->drag; drag != nullptr && drag->dropped) {
@@ -1358,7 +1399,7 @@ namespace umbriel {
       wlr_surface* surface = nullptr;
       LayerSurface* layer = nullptr;
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (overviewPassthroughLayer(layer) && surface != nullptr) {
+      if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer) && surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
         wlr_seat_pointer_notify_motion(m_server->seat()->wlr(), timeMsec, sx, sy);
         return;
@@ -1727,6 +1768,10 @@ namespace umbriel {
   }
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
+    if (m_server->selectingRegion()) {
+      clearPointerFocus();
+      return;
+    }
     // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
     // surface under the invisible cursor. The constrained surface is the exception: the locking client keeps its
     // focus across hides so the lock is not stranded, but a warp elsewhere still releases it.
@@ -1779,7 +1824,7 @@ namespace umbriel {
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && !m_server->sessionLocked()
-        && (overview->dragging() || !overviewPassthroughLayer(layer))) {
+        && (overview->hasPointerGrab() || !overviewPassthroughLayer(layer))) {
       surface = nullptr;
     }
     const bool stale = !pointerFocusPinned() && pointerContentsStale(surface, sx, sy);

@@ -44,6 +44,8 @@ namespace umbriel {
   // Where a title bar takes its fill from: the palette, the window's own top edge, or the average of that edge.
   enum class TitleBarColorSource : uint8_t { Fixed, Window, Average };
 
+  enum class RegionModifier : uint32_t { None, Super, Ctrl, Alt, Shift, Space };
+
   enum class ModifierKey {
     Super,
     Alt,
@@ -1308,6 +1310,17 @@ namespace umbriel {
         bool workspaceStrip = true;
         bool operator==(const Spread&) const = default;
       } spread;
+      struct Switcher {
+        std::string style = "carousel";
+        bool mru = false;
+        bool showCaption = true;
+        bool showCount = true;
+        bool showAppIcon = true;
+        bool colorizeIcons = false;
+        bool showAllOutputs = true;
+        bool currentWorkspaceOnly = false;
+        bool operator==(const Switcher&) const = default;
+      } switcher;
       bool operator==(const Overview&) const = default;
     } overview;
 
@@ -1384,6 +1397,20 @@ namespace umbriel {
       bool skipEmpty = false;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
+
+    struct Screenshot {
+      bool freezeScreen = true;
+      bool confirmRegion = true;
+      RegionModifier regionModifier = RegionModifier::None;
+      float regionBorderWidth = 2.0F;
+      float regionDimOpacity = 0.52F;
+      bool showRegionHint = true;
+      bool showRegionDimensions = true;
+      std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
+      bool copyToClipboard = true;
+      bool saveToFile = true;
+      bool operator==(const Screenshot&) const = default;
+    } screenshot;
 
     struct ScreenCast {
       // Allow target-changing actions immediately. By default, the first such
