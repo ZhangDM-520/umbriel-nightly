@@ -9,6 +9,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "scene/update_batch.h"
 #include "server/color_manager.h"
 #include "server/server.h"
 #include "view/popup.h"
@@ -94,6 +95,7 @@ namespace umbriel {
   void View::setFadeAlpha(float alpha) {
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
     m_fadeAlpha = std::clamp(alpha, 0.0F, 1.0F);
+    const SceneUpdateBatch batch(m_server->scene());
     applyEffectiveOpacity();
     const float effective = effectiveOpacity();
     // A composited fade captures the backdrop with the window; otherwise only surfaces carry the fade.
@@ -1608,7 +1610,7 @@ namespace umbriel {
         : ShadowSnapshot{};
     const CloseSnapshotId id = m_server->animateCloseSnapshot(
         output, snap, content, std::move(snapBorders), m_presentedBox,
-        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, titleBarHeight()
+        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, chromeFrame()
     );
     // A pad draws its members above its dim rect and blur, so a fading member joins the pad's own tree. The pad
     // workspace then hides and fades it with the pad.
