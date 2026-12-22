@@ -5,13 +5,15 @@
 #include "core/log.h"
 #include "core/process.h"
 #include "input/cursor.h"
-#include "input/input_capture.h"
+#include "input/keyboard.h"
 #include "input/seat.h"
+#include "input/text_input.h"
 #include "output/frame_schedule.h"
 #include "output/output.h"
 #include "scene/capture_overlay.h"
 #include "scene/color_picker_overlay.h"
 #include "scene/region_overlay.h"
+#include "server/keyboards.h"
 #include "server/region_selection.h"
 #include "server/scene_roots.h"
 #include "server/server.h"
@@ -493,6 +495,7 @@ namespace umbriel {
     wlr_fbox pointerBox{};
     wlr_dmabuf_attributes pointerDma{};
     RegionSelection selection;
+    RegionModifier modifier = RegionModifier::None;
     CaptureOverlay overlay;
     std::variant<RegionOverlay, ColorPickerOverlay> controls;
     Mode mode = Mode::Image;
@@ -510,6 +513,36 @@ namespace umbriel {
     bool requireConfirmation = true;
     bool live = false;
     int64_t pixels = 0;
+
+    RegionSelection::Modifier modifierState(Server& server) const {
+      using State = RegionSelection::Modifier;
+      bool held = false;
+      switch (modifier) {
+      case RegionModifier::None:
+        return State::None;
+      case RegionModifier::Super:
+        held = (server.keyboardModifiers() & WLR_MODIFIER_LOGO) != 0;
+        break;
+      case RegionModifier::Ctrl:
+        held = (server.keyboardModifiers() & WLR_MODIFIER_CTRL) != 0;
+        break;
+      case RegionModifier::Alt:
+        held = (server.keyboardModifiers() & WLR_MODIFIER_ALT) != 0;
+        break;
+      case RegionModifier::Shift:
+        held = (server.keyboardModifiers() & WLR_MODIFIER_SHIFT) != 0;
+        break;
+      case RegionModifier::Space:
+        held = std::ranges::any_of(server.keyboards().all(), [&](const auto& keyboard) {
+          return keyboard
+              && keyboard->wlr()
+              && (!server.inputMethodRelay() || !server.inputMethodRelay()->ownsKeyboard(keyboard->wlr()))
+              && keyboard->holdsKeysym(XKB_KEY_space);
+        });
+        break;
+      }
+      return held ? State::Held : State::Released;
+    }
 
     RegionOverlay::Shortcuts shortcuts() const {
       if (mode != Mode::Image) {
@@ -646,6 +679,32 @@ namespace umbriel {
       return scale;
     }
 
+    void configureRegion(const Config::Screenshot& settings, const ScreenshotProtocol::Request* request) {
+      auto& style = std::get<RegionOverlay>(controls);
+      if (request) {
+        restoreRegion(*request);
+      }
+      if (request && request->region) {
+        const auto& options = *request->region;
+        modifier = options.modifier;
+        style.borderWidth = options.borderWidth;
+        style.dimOpacity = options.dimOpacity;
+        style.showHint = options.showHint;
+        style.showDimensions = options.showDimensions;
+      } else {
+        // Version 1 used the compositor's hints and direct dragging.
+        if (!request) {
+          modifier = settings.regionModifier;
+          style.borderWidth = settings.regionBorderWidth;
+          style.dimOpacity = settings.regionDimOpacity;
+        }
+        style.showHint = settings.showRegionHint;
+        style.showDimensions = settings.showRegionDimensions;
+      }
+      selection.outerMargin =
+          std::max(modifier == RegionModifier::None ? RegionSelection::kEdgeMargin : 15, style.handleReach());
+    }
+
     void restoreRegion(const ScreenshotProtocol::Request& request) {
       // Clip in wide arithmetic before passing client coordinates to wlroots.
       const auto& bounds = selection.bounds;
@@ -771,10 +830,7 @@ namespace umbriel {
     const Mode mode = request ? request->mode : Mode::Image;
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
     const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
-    if (interactive
-        && (!server.cursor()->canCaptureInput()
-            || wlr_seat_pointer_has_grab(server.seat()->wlr())
-            || (server.inputCapture() && server.inputCapture()->active()))) {
+    if (interactive && !server.cursor()->canStartSelection()) {
       return reject("cannot select during another grab");
     }
     const bool standalone = arg->pipe.empty() && !request;
@@ -878,8 +934,8 @@ namespace umbriel {
     }
     if (interactive) {
       pending->selection.bounds = bounds;
-      if (request && region) {
-        pending->restoreRegion(*request);
+      if (region) {
+        pending->configureRegion(settings, request);
       }
       if (mode == Mode::PickColor) {
         pending->controls.emplace<ColorPickerOverlay>();
@@ -1033,9 +1089,13 @@ namespace umbriel {
       }
       cancelSelection();
       return;
+    case XKB_KEY_space:
+      if (m_selection->modifier == RegionModifier::Space) {
+        break;
+      }
+      [[fallthrough]];
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter:
-    case XKB_KEY_space:
       confirm();
       return;
     case XKB_KEY_c:
@@ -1053,7 +1113,7 @@ namespace umbriel {
     case XKB_KEY_a:
     case XKB_KEY_A:
       if (m_selection->mode == Mode::Image && (modifiers & WLR_MODIFIER_CTRL)) {
-        selection.release();
+        selection.endDrag();
         selection.box = selection.bounds;
       }
       break;
@@ -1080,15 +1140,39 @@ namespace umbriel {
     m_server->cursor()->updateRegionCursor();
   }
 
+  void Screenshots::finishDrag() {
+    auto& selection = m_selection->selection;
+    selection.endDrag();
+    if (!m_selection->requireConfirmation && !wlr_box_empty(&selection.box)) {
+      confirm();
+      return;
+    }
+    m_server->cursor()->updateRegionCursor();
+  }
+
+  void Screenshots::spaceReleased() {
+    if (m_selection->modifier != RegionModifier::Space
+        || m_selection->modifierState(*m_server) == RegionSelection::Modifier::Held) {
+      return;
+    }
+    // Let go of a move or resize without ending a new selection drawn with the left button.
+    if (m_selection->selection.adjusting()) {
+      finishDrag();
+    } else {
+      m_server->cursor()->updateRegionCursor();
+    }
+  }
+
   void Screenshots::button(uint32_t button, bool pressed) {
-    if (pressed && button == BTN_RIGHT) {
+    const bool right = button == BTN_RIGHT;
+    if (pressed && right && m_selection->modifier == RegionModifier::None) {
       if (m_selection->mode == Mode::Image) {
         m_protocol.region(m_selection->selection.box);
       }
       cancelSelection();
       return;
     }
-    if (button != BTN_LEFT) {
+    if (button != BTN_LEFT && !right) {
       return;
     }
     if (m_selection->mode != Mode::Image) {
@@ -1101,15 +1185,14 @@ namespace umbriel {
     auto* cursor = m_server->cursor()->wlr();
     auto& selection = m_selection->selection;
     if (pressed) {
-      selection.press(static_cast<int>(std::round(cursor->x)), static_cast<int>(std::round(cursor->y)));
-    } else if (selection.dragging()) {
-      selection.release();
-      if (!m_selection->requireConfirmation && !wlr_box_empty(&selection.box)) {
-        confirm();
-        return;
-      }
+      selection.press(
+          static_cast<int>(std::round(cursor->x)), static_cast<int>(std::round(cursor->y)),
+          m_selection->modifierState(*m_server), right
+      );
+      m_server->cursor()->updateRegionCursor();
+    } else if (selection.draggingWith(right)) {
+      finishDrag();
     }
-    m_server->cursor()->updateRegionCursor();
   }
 
   void Screenshots::axis(double delta) {
@@ -1182,7 +1265,7 @@ namespace umbriel {
             static_cast<int>(std::round(selection.box.width * scale)),
             static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->shortcuts()
         );
-    return selection.cursor(x, y);
+    return selection.cursor(x, y, m_selection->modifierState(*m_server));
   }
 
   void Screenshots::finish() {

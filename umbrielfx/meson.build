@@ -358,6 +358,8 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
+    'repeat-frame-scratch',
     'kinds',
     'reads',
     'uniforms',
@@ -370,6 +372,7 @@ if build_tests
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
