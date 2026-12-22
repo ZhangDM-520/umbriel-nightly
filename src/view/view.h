@@ -758,6 +758,8 @@ namespace umbriel {
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
     // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
+    // Content-only variant honoring content_opacity when set, otherwise falling back to opacity.
+    float effectiveContentOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
     // opaque_fullscreen, rule opacity below 1, client alpha below 1, or an opaque region short of the window geometry
     // lets the desktop show through instead.
@@ -1336,6 +1338,7 @@ namespace umbriel {
     bool m_initialTitleRulesSettled = false;
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
+    AnimatedValue m_contentRuleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
     std::optional<int64_t> m_lastBackgroundTickMsec;

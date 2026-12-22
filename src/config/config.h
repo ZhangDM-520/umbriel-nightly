@@ -619,7 +619,8 @@ namespace umbriel {
     std::optional<bool> allowTearing;
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
-    std::optional<double> opacity; // 0.0-1.0
+    std::optional<double> opacity;        // 0.0-1.0
+    std::optional<double> contentOpacity; // 0.0-1.0; overrides opacity for client surface only
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
     std::optional<bool> blurClientRequests;
@@ -724,6 +725,7 @@ namespace umbriel {
           && hdr == other.hdr
           && dimBehind == other.dimBehind
           && opacity == other.opacity
+          && contentOpacity == other.contentOpacity
           && blur == other.blur
           && blurPopups == other.blurPopups
           && blurClientRequests == other.blurClientRequests
@@ -804,6 +806,7 @@ namespace umbriel {
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
     std::optional<double> opacity;
+    std::optional<double> contentOpacity;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
     std::optional<bool> blurClientRequests;

@@ -68,6 +68,15 @@ namespace umbriel {
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
+  float View::effectiveContentOpacity() const {
+    // Overshooting curves can push this past [0, 1]; wlr_scene_buffer_set_opacity asserts.
+    const float ruleOpacity = scheduledFullscreen() && config().appearance.opaqueFullscreen
+        ? 1.0F
+        : static_cast<float>(m_contentRuleOpacity.current());
+    const float fade = fadeComposited() ? 1.0F : m_fadeAlpha;
+    return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
+  }
+
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
     if (m_xsurface != nullptr) {
@@ -81,7 +90,7 @@ namespace umbriel {
     if (config().appearance.opaqueFullscreen) {
       return true;
     }
-    if (m_ruleOpacity.current() < 1.0) {
+    if (m_contentRuleOpacity.current() < 1.0) {
       return false;
     }
     if (const wlr_alpha_modifier_surface_v1_state* clientAlpha = wlr_alpha_modifier_v1_get_surface_state(surface);
@@ -130,7 +139,7 @@ namespace umbriel {
     // When a held snapshot masks this view without an active resize crossfade, hide the live surface so
     // semi-transparent surfaces do not double-composite. When a crossfade is bound, its empty output clip hides it
     // while letting frozen history capture the unattenuated pre-resize frame.
-    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveOpacity();
+    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveContentOpacity();
     if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, opacity)) {
       kLog.error("failed to store compositor surface opacity");
       wl_resource_post_no_memory(rootSurface()->resource);
@@ -1360,9 +1369,13 @@ namespace umbriel {
       syncFocusShade();
       active = active || m_focusDim.animating();
     }
-    const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
+    bool opacityChanged = m_ruleOpacity.tick(nowMsec);
     if (opacityChanged) {
       m_ruleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
+    if (m_contentRuleOpacity.tick(nowMsec)) {
+      m_contentRuleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      opacityChanged = true;
     }
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
@@ -1372,7 +1385,7 @@ namespace umbriel {
       if (m_workspace != nullptr) {
         m_workspace->syncViewPresentation(this);
       }
-      active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
+      active = active || m_ruleOpacity.animating() || m_contentRuleOpacity.animating() || m_ruleBlur.animating();
     }
     if (m_modalShadeAlpha.tick(nowMsec)) {
       m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
@@ -1448,6 +1461,7 @@ namespace umbriel {
         || m_borderColorAnim.animating()
         || m_outerBorderColorAnim.animating()
         || m_ruleOpacity.animating()
+        || m_contentRuleOpacity.animating()
         || m_ruleBlur.animating()
         || m_focusDim.animating()
         || m_modalShadeAlpha.animating()

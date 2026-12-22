@@ -1740,4 +1740,59 @@ UMBRIEL_TEST(windowRuleMatchingCapsOverlongClientTitles) {
   CHECK(!late.defaultFloating.has_value());
 }
 
+UMBRIEL_TEST(windowRuleContentOpacityResolvesIndependentlyFromOpacity) {
+  Config config;
+  const auto resolve = [&](std::string_view appId, std::string_view title) {
+    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+  };
+
+  WindowRule contentOnly;
+  contentOnly.appIdPatterns.add("^term$");
+  contentOnly.contentOpacity = 0.7;
+  config.windowRules.push_back(contentOnly);
+
+  const auto first = resolve("term", "shell");
+  CHECK(!first.opacity.has_value());
+  CHECK(first.contentOpacity.has_value());
+  CHECK_EQ(*first.contentOpacity, 0.7);
+
+  // Same rule setting both opacity and content_opacity preserves both independently.
+  WindowRule both;
+  both.appIdPatterns.add("^editor$");
+  both.opacity = 0.9;
+  both.contentOpacity = 0.6;
+  config.windowRules.push_back(both);
+
+  const auto editor = resolve("editor", "main.cpp");
+  CHECK(editor.opacity.has_value());
+  CHECK_EQ(*editor.opacity, 0.9);
+  CHECK(editor.contentOpacity.has_value());
+  CHECK_EQ(*editor.contentOpacity, 0.6);
+
+  // A later rule setting only opacity must NOT clear an earlier rule's content_opacity.
+  WindowRule laterOpacity;
+  laterOpacity.appIdPatterns.add("^term$");
+  laterOpacity.opacity = 0.85;
+  config.windowRules.push_back(laterOpacity);
+
+  const auto stacked = resolve("term", "shell");
+  CHECK(stacked.opacity.has_value());
+  CHECK_EQ(*stacked.opacity, 0.85);
+  CHECK(stacked.contentOpacity.has_value());
+  CHECK_EQ(*stacked.contentOpacity, 0.7);
+
+  // A later rule setting content_opacity overrides only content_opacity.
+  WindowRule laterContent;
+  laterContent.appIdPatterns.add("^term$");
+  laterContent.titlePatterns.add("^dim$");
+  laterContent.contentOpacity = 0.4;
+  config.windowRules.push_back(laterContent);
+
+  const auto overridden = resolve("term", "dim");
+  CHECK(overridden.opacity.has_value());
+  CHECK_EQ(*overridden.opacity, 0.85);
+  CHECK(overridden.contentOpacity.has_value());
+  CHECK_EQ(*overridden.contentOpacity, 0.4);
+}
+
 int main() { return RUN_TESTS(); }
