@@ -41,6 +41,8 @@ namespace umbriel {
 
   enum class TitleBarButtonGlyph : uint8_t { Always, Hover, Never };
 
+  enum class RegionModifier : uint32_t { None, Super, Ctrl, Alt, Shift, Space };
+
   enum class ModifierKey {
     Super,
     Alt,
@@ -1018,7 +1020,7 @@ namespace umbriel {
       } titleBar;
       int borderWidth = 2;
       int outerBorderWidth = 0;
-      int cornerRadius = 10;
+      int cornerRadius = 12;
       CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with
@@ -1390,6 +1392,9 @@ namespace umbriel {
     struct Screenshot {
       bool freezeScreen = true;
       bool confirmRegion = true;
+      RegionModifier regionModifier = RegionModifier::None;
+      float regionBorderWidth = 2.0F;
+      float regionDimOpacity = 0.52F;
       bool showRegionHint = true;
       bool showRegionDimensions = true;
       std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
