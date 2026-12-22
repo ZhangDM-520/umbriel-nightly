@@ -119,7 +119,7 @@ namespace umbriel {
       return movedBackdrop;
     }
     std::erase_if(m_hidingViews, [](View* view) {
-      if (view->presentedOpacity() > kFadedOutOpacity) {
+      if (std::max(view->presentedOpacity(), view->effectiveContentOpacity()) > kFadedOutOpacity) {
         return false;
       }
       view->setNodeEnabled(false);
@@ -678,7 +678,8 @@ namespace umbriel {
         // membership through moveScratchpad().
         view->enterForeignOutput(output);
         // A member already faded out, such as one a single-window pad was not showing, has nothing left to fade.
-        const bool alreadyHidden = view->presentedOpacity() <= kFadedOutOpacity
+        const bool alreadyHidden =
+            std::max(view->presentedOpacity(), view->effectiveContentOpacity()) <= kFadedOutOpacity
             && std::ranges::find(m_hidingViews, view) == m_hidingViews.end();
         if (animate && !alreadyHidden) {
           view->setNodeEnabled(true);

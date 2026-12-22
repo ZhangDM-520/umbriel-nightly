@@ -491,8 +491,9 @@ namespace umbriel {
 
     // Apply rule opacity: flush to scene buffers immediately so views on
     // inactive workspaces get the correct opacity when they become visible.
-    if (rule.opacity) {
-      m_ruleOpacity.snap(*rule.opacity);
+    if (rule.opacity || rule.contentOpacity) {
+      m_ruleOpacity.snap(rule.opacity.value_or(1.0));
+      m_contentRuleOpacity.snap(rule.contentOpacity.value_or(rule.opacity.value_or(1.0)));
       setFadeAlpha(m_fadeAlpha);
     }
 
@@ -929,6 +930,7 @@ namespace umbriel {
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
+    m_contentRuleOpacity.snap(1.0);
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_appliedRuleState = {};

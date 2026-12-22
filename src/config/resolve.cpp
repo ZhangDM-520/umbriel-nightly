@@ -431,6 +431,9 @@ namespace umbriel {
       if (rule.opacity) {
         resolved.opacity = rule.opacity;
       }
+      if (rule.contentOpacity) {
+        resolved.contentOpacity = rule.contentOpacity;
+      }
       if (rule.dimBehind) {
         resolved.dimBehind = rule.dimBehind;
       }

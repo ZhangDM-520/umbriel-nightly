@@ -12,15 +12,16 @@ blur = true
 
 ### Transparency and blur
 
-| Key                    | Default | Description                                                                                            |
-| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
-| `opacity`              | `1.0`   | Surface opacity, 0.0 to 1.0.                                                                           |
-| `blur`                 | off     | Blur behind the window, including a translucent Umbriel title bar.                                     |
-| `blur_popups`          | off     | Also blur the window's popups. Popups always blur the live content behind them.                        |
-| `blur_client_requests` | global  | Honor client blur requests for the window and its popups; overrides `appearance.blur.client_requests`. |
-| `blur_ignore_alpha`    | `0.4`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                                 |
-| `blur_optimized`       | global  | Override `appearance.blur.optimized`.                                                                  |
-| `dim_behind`           | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind).              |
+| Key                    | Default | Description                                                                                                |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `opacity`              | `1.0`   | Opacity of the window and its borders, shadow, and dim shade, 0.0 to 1.0.                                  |
+| `content_opacity`      | unset   | Override `opacity` for the client surface only, 0.0 to 1.0. Borders, shadow, and dim shade keep `opacity`. |
+| `blur`                 | off     | Blur behind the window, including a translucent Umbriel title bar.                                         |
+| `blur_popups`          | off     | Also blur the window's popups. Popups always blur the live content behind them.                            |
+| `blur_client_requests` | global  | Honor client blur requests for the window and its popups; overrides `appearance.blur.client_requests`.     |
+| `blur_ignore_alpha`    | `0.4`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                                     |
+| `blur_optimized`       | global  | Override `appearance.blur.optimized`.                                                                      |
+| `dim_behind`           | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind).                  |
 
 ### Client blur requests
 
@@ -87,7 +88,7 @@ A rule can also set `blur_client_requests = true` when the global default is `fa
 | `backdrop_effect`         | off     | Select a `backdrop` preset behind the client area, translucent Umbriel title bar, and descendant XDG popups, or `"off"` to restore native blur settings. Works with `blur` and `blur_popups` disabled. |
 
 > [!NOTE]
-> Fullscreen windows ignore rule `opacity` unless `appearance.opaque_fullscreen = false`. See [Windows](appearance.md#windows).
+> Fullscreen windows ignore rule `opacity` and `content_opacity` unless `appearance.opaque_fullscreen = false`. See [Windows](appearance.md#windows).
 
 ## Fade unfocused windows
 
