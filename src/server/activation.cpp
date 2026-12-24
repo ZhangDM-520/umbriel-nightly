@@ -1,6 +1,7 @@
 #include "server/activation.h"
 
 #include "core/log.h"
+#include "input/cursor.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
@@ -11,7 +12,10 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -27,35 +31,15 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("server");
-
-    struct TokenWatch {
-      Server* server = nullptr;
-      std::chrono::steady_clock::time_point createdAt;
-      bool compositorIssued = false;
-      bool inputBacked = false;
-      bool pointerBacked = false;
-      bool layerShellLaunch = false;
-      bool launchClaimed = false;
-      bool launchFloating = false;
-      pid_t launchPid = 0;
-      int launchPidFd = -1;
-      ~TokenWatch() {
-        if (launchPidFd >= 0) {
-          close(launchPidFd);
-        }
-      }
-      std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace;
-      std::string launchScratchpad;
-      std::string tokenName;
-      std::string launchOutputName;
-      std::string launchWorkspaceId;
-      wl_listener destroy{};
-    };
+    constexpr int kLaunchFeedbackDelayMs = 120;
+    constexpr int kLaunchFeedbackTimeoutMs = 5000;
 
     bool processAlive(int pidfd) {
       pollfd descriptor{.fd = pidfd, .events = POLLIN, .revents = 0};
       return pidfd >= 0 && poll(&descriptor, 1, 0) == 0;
     }
+
+    bool processExited(pid_t pid) { return pid > 0 && kill(pid, 0) == -1 && errno == ESRCH; }
 
     wl_client* nativeClient(View& view) {
       return view.toplevel() != nullptr ? wl_resource_get_client(view.toplevel()->resource) : nullptr;
@@ -134,7 +118,33 @@ namespace umbriel {
       return {};
     }
 
-    wlr_xdg_activation_token_v1* launcherScratchpadToken(wlr_xdg_activation_v1* activation, const std::string& name) {
+  } // namespace
+
+  struct Activation::TokenWatch {
+    Server* server = nullptr;
+    std::chrono::steady_clock::time_point createdAt;
+    bool compositorIssued = false;
+    bool inputBacked = false;
+    bool pointerBacked = false;
+    bool layerShellLaunch = false;
+    bool launchClaimed = false;
+    bool launchFloating = false;
+    pid_t launchPid = 0;
+    int launchPidFd = -1;
+    ~TokenWatch() {
+      if (launchPidFd >= 0) {
+        close(launchPidFd);
+      }
+    }
+    std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace;
+    std::string launchScratchpad;
+    std::string tokenName;
+    std::string launchOutputName;
+    std::string launchWorkspaceId;
+    wl_listener destroy{};
+
+    static wlr_xdg_activation_token_v1* launcherScratchpadToken(
+        wlr_xdg_activation_v1* activation, const std::string& name) {
       if (name.empty()) {
         return nullptr;
       }
@@ -144,8 +154,7 @@ namespace umbriel {
           ? token
           : nullptr;
     }
-
-  } // namespace
+  };
 
   struct Activation::StartupWindow {
     Activation* owner = nullptr;
@@ -179,8 +188,70 @@ namespace umbriel {
   }
 
   Activation::~Activation() {
+    if (m_feedbackTimer != nullptr) {
+      wl_event_source_remove(m_feedbackTimer);
+      m_feedbackTimer = nullptr;
+    }
     wl_list_remove(&m_newToken.link);
     wl_list_remove(&m_requestActivate.link);
+  }
+
+  bool Activation::hasPendingLaunch() const {
+    const auto now = std::chrono::steady_clock::now();
+    return std::ranges::any_of(m_pendingFeedback, [now](const TokenWatch* watch) {
+      return now - watch->createdAt >= std::chrono::milliseconds(kLaunchFeedbackDelayMs);
+    });
+  }
+
+  void Activation::scheduleFeedbackTimer() const {
+    if (m_feedbackTimer == nullptr) {
+      return;
+    }
+    if (m_pendingFeedback.empty()) {
+      wl_event_source_timer_update(m_feedbackTimer, 0);
+      return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    auto nextWakeup = m_pendingFeedback.front()->createdAt + std::chrono::milliseconds(kLaunchFeedbackTimeoutMs);
+    for (const TokenWatch* watch : m_pendingFeedback) {
+      const auto showAt = watch->createdAt + std::chrono::milliseconds(kLaunchFeedbackDelayMs);
+      if (showAt > now && showAt < nextWakeup) {
+        nextWakeup = showAt;
+      }
+    }
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(nextWakeup - now).count();
+    wl_event_source_timer_update(m_feedbackTimer, static_cast<int>(std::max<int64_t>(remaining, 1)));
+  }
+
+  void Activation::clearPendingFeedback(TokenWatch& watch) {
+    if (std::erase(m_pendingFeedback, &watch) == 0) {
+      return;
+    }
+    scheduleFeedbackTimer();
+    if (std::chrono::steady_clock::now() - watch.createdAt >= std::chrono::milliseconds(kLaunchFeedbackDelayMs)) {
+      notifyCursor();
+    }
+  }
+
+  void Activation::notifyCursor() const {
+    if (m_server.stopping()) {
+      return;
+    }
+    if (Cursor* cursor = m_server.cursor()) {
+      cursor->refreshInteractiveCursor();
+    }
+  }
+
+  int Activation::onFeedbackTimer(void* data) {
+    auto* self = static_cast<Activation*>(data);
+    const auto now = std::chrono::steady_clock::now();
+    const auto cutoff = now - std::chrono::milliseconds(kLaunchFeedbackTimeoutMs);
+    std::erase_if(self->m_pendingFeedback, [cutoff](const TokenWatch* watch) {
+      return watch->createdAt <= cutoff || processExited(watch->launchPid);
+    });
+    self->scheduleFeedbackTimer();
+    self->notifyCursor();
+    return 0;
   }
 
   wlr_xdg_activation_token_v1* Activation::createLaunchToken() {
@@ -194,7 +265,10 @@ namespace umbriel {
     auto* event = static_cast<wlr_xdg_activation_v1_request_activate_event*>(data);
     wlr_xdg_activation_token_v1* token = event->token;
     const char* tokenName = token != nullptr ? wlr_xdg_activation_token_v1_get_name(token) : nullptr;
-    const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+    auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+    if (watch != nullptr) {
+      owner->clearPendingFeedback(*watch);
+    }
     const bool trusted = watch != nullptr && (watch->compositorIssued || watch->inputBacked);
     const auto age = watch != nullptr
         ? std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - watch->createdAt)
@@ -331,6 +405,13 @@ namespace umbriel {
       watch->launchPidFd = static_cast<int>(syscall(SYS_pidfd_open, launchPid, 0));
     }
     watch->launchFloating = launchFloating;
+    if (config().input.cursor.feedbackOnLaunch && compositorIssued) {
+      m_pendingFeedback.push_back(watch);
+      if (m_feedbackTimer == nullptr) {
+        m_feedbackTimer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server.display()), onFeedbackTimer, this);
+      }
+      scheduleFeedbackTimer();
+    }
     watch->inputBacked = !compositorIssued && token->seat != nullptr && token->surface != nullptr;
     watch->pointerBacked = watch->inputBacked && token->seat->pointer_state.grab_serial == token->serial;
     if (const char* tokenName = wlr_xdg_activation_token_v1_get_name(token)) {
@@ -419,6 +500,7 @@ namespace umbriel {
     if (watch->launchPidFd >= 0) {
       close(std::exchange(watch->launchPidFd, -1));
     }
+    clearPendingFeedback(*watch);
     std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace = watch->launchWorkspace;
     Workspace* workspace = launchWorkspace->workspace;
     WorkspaceGroup* sourceGroup = workspace != nullptr ? workspace->group() : nullptr;
@@ -532,7 +614,7 @@ namespace umbriel {
     // Defer inherited XDG_ACTIVATION_TOKEN claims until first map so an explicit activation request can claim the
     // destination earlier (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
-    if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
+    if (TokenWatch::launcherScratchpadToken(m_activation, tokenName) != nullptr) {
       view.m_inheritedActivationToken = std::move(tokenName);
     }
   }
@@ -560,7 +642,7 @@ namespace umbriel {
         }
       }
     }
-    if (auto* token = launcherScratchpadToken(m_activation, tokenName);
+    if (auto* token = TokenWatch::launcherScratchpadToken(m_activation, tokenName);
         token != nullptr && claimLaunchOrigin(view, token, true)) {
       return;
     }
@@ -665,7 +747,7 @@ namespace umbriel {
   }
 
   bool Activation::registerLaunchProcess(const std::string& tokenName, int socket) {
-    auto* token = launcherScratchpadToken(m_activation, tokenName);
+    auto* token = TokenWatch::launcherScratchpadToken(m_activation, tokenName);
     auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
     const auto* pads = m_server.scratchpadManager();
     // Pin the live peer via pidfd once per token so an exited process cannot leave a reusable registration
@@ -712,6 +794,9 @@ namespace umbriel {
   void Activation::onTokenDestroy(wl_listener* listener, void* /*data*/) {
     TokenWatch* watch;
     watch = wl_container_of(listener, watch, destroy);
+    if (!watch->server->stopping()) {
+      watch->server->activation().clearPendingFeedback(*watch);
+    }
     Workspace* workspace = watch->launchWorkspace != nullptr ? watch->launchWorkspace->workspace : nullptr;
     WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
     Server* server = watch->server;
