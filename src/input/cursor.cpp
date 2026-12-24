@@ -1287,13 +1287,10 @@ namespace umbriel {
         const int axis = overviewVertical ? 0 : 1;
         const double factor =
             overviewVertical ? config().overview.scrollFactorVertical : config().overview.scrollFactorHorizontal;
-<<<<<<< HEAD
         m_dragPillWheelAccum = 0.0;
         m_dragPillWheelView = nullptr;
-=======
         m_titleBarWheelAccum = 0.0;
         m_titleBarWheelView = nullptr;
->>>>>>> a4e020ecc37fbc5df8eac07a1921f854d28e9471
         m_wheelAccum[axis] +=
             (event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0)
             * factor;
