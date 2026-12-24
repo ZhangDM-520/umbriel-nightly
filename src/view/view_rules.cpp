@@ -831,6 +831,7 @@ namespace umbriel {
       }
     };
     update(m_ruleOpacity, rule.opacity.value_or(1.0));
+    update(m_contentRuleOpacity, rule.contentOpacity.value_or(rule.opacity.value_or(1.0)));
     update(m_ruleBlur, rule.blur.value_or(false) ? 1.0 : 0.0);
     updateBorderColor(focusChanged);
     setFadeAlpha(m_fadeAlpha);

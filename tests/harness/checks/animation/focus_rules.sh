@@ -199,4 +199,30 @@ reversed=$(sample opacity)
   || { echo "spring reversal snapped from $spring to $reversed"; exit 1; }
 "$UMBRIEL" clock-advance 2000 > /dev/null
 (( $(sample opacity) > 50 )) || { echo "reversed spring did not settle"; exit 1; }
+
+# content_opacity overrides only the client surface while borders continue to honor opacity.
+sed -i '/^\[animation\]$/,/^curve = /s/^enabled = true$/enabled = false/' "$UMBRIEL_CONFIG"
+sed -i '/^match\.title = "\^focus-opacity\$"$/,/^border_color_outer = "#FF0000FF"$/s/^opacity = 0\.3$/content_opacity = 0.3/' "$UMBRIEL_CONFIG"
+msg config-reload
+msg window-focus "$home"
+"$UMBRIEL" settle
+grim -o HEADLESS-1 "$IMAGE"
+content_only_surface=$(pixel "$((ox + 100))" "$((oy + 100))" 2)
+content_only_border_b=$(pixel "$((ox - 4))" "$((oy + 100))" 3)
+(( content_only_surface > 50 )) \
+  || { echo "content_opacity alone did not make surface translucent: green=$content_only_surface"; exit 1; }
+(( content_only_border_b > 240 )) \
+  || { echo "content_opacity alone dimmed the border: blue=$content_only_border_b (ox=$ox oy=$oy)"; exit 1; }
+
+sed -i '/^match\.title = "\^focus-opacity\$"$/,/^border_color_outer = "#FF0000FF"$/s/^content_opacity = 0\.3$/opacity = 0.5\ncontent_opacity = 0.2/' "$UMBRIEL_CONFIG"
+msg config-reload
+"$UMBRIEL" settle
+grim -o HEADLESS-1 "$IMAGE"
+both_surface=$(pixel "$((ox + 100))" "$((oy + 100))" 2)
+both_border_b=$(pixel "$((ox - 4))" "$((oy + 100))" 3)
+(( both_surface > content_only_surface )) \
+  || { echo "content_opacity=0.2 did not override opacity=0.5 on surface: alone=$content_only_surface both=$both_surface"; exit 1; }
+(( both_border_b < content_only_border_b - 20 )) \
+  || { echo "border did not honor opacity=0.5 when content_opacity=0.2 was set: alone=$content_only_border_b both=$both_border_b"; exit 1; }
+
 echo "window opacity and blur use independent timing, reverse continuously, and can change immediately"

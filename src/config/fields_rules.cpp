@@ -273,6 +273,7 @@ namespace umbriel {
           boolean("blur_optimized", &W::blurOptimized),
           real("dim_behind", 0.0, 1.0, &W::dimBehind),
           real("opacity", 0.0, 1.0, &W::opacity),
+          real("content_opacity", 0.0, 1.0, &W::contentOpacity),
           real("blur_ignore_alpha", 0.0, 1.0, &W::blurIgnoreAlpha),
           color("border_color_focused", &W::borderColorFocused),
           color("border_color_unfocused", &W::borderColorUnfocused),

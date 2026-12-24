@@ -6999,4 +6999,30 @@ UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {
   CHECK_EQ(scratchpadArg->name, "term");
 }
 
+UMBRIEL_TEST(windowRuleContentOpacityParsesWithUnitBounds) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+
+  file.write("[[window_rule]]\nmatch.app_id = \"^term$\"\ncontent_opacity = 0.75\n");
+  store.load(file.path().c_str());
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK(!store.config().windowRules[0].opacity.has_value());
+  CHECK(store.config().windowRules[0].contentOpacity == 0.75);
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.content_opacity"));
+
+  file.write("[[window_rule]]\ncontent_opacity = 0.0\n[[window_rule]]\ncontent_opacity = 1.0\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{2});
+  CHECK(store.config().windowRules[0].contentOpacity == 0.0);
+  CHECK(store.config().windowRules[1].contentOpacity == 1.0);
+
+  file.write("[[window_rule]]\ncontent_opacity = -0.1\n[[window_rule]]\ncontent_opacity = 1.1\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{2});
+  CHECK(store.config().windowRules[0].contentOpacity == 0.0);
+  CHECK(store.config().windowRules[1].contentOpacity == 1.0);
+  CHECK(containsDiagnostic(store, "content_opacity = -0.1 out of range, clamped to 0"));
+  CHECK(containsDiagnostic(store, "content_opacity = 1.1 out of range, clamped to 1"));
+}
+
 int main() { return RUN_TESTS(); }
