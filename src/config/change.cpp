@@ -172,6 +172,16 @@ namespace umbriel {
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
     }
 
+    bool sameTitleBarGeometry(const Config::Appearance::TitleBar& before, const Config::Appearance::TitleBar& after) {
+      if (before == after) {
+        return true;
+      }
+      Config::Appearance::TitleBar lhs = before;
+      Config::Appearance::TitleBar rhs = after;
+      lhs.actions = {};
+      rhs.actions = {};
+      return lhs == rhs;
+    }
     bool sameAppearanceChrome(const Config::Appearance& before, const Config::Appearance& after) {
       if (before == after) {
         return true;
@@ -180,6 +190,8 @@ namespace umbriel {
       Config::Appearance rhs = after;
       lhs.dragPill = {};
       rhs.dragPill = {};
+      lhs.titleBar.actions = {};
+      rhs.titleBar.actions = {};
       return lhs == rhs;
     }
 
@@ -234,6 +246,14 @@ namespace umbriel {
         add(*action);
       }
     }
+    const auto& titleBarActions = config.appearance.titleBar.actions;
+    for (const auto* action :
+         {&titleBarActions.doubleClick, &titleBarActions.middleClick, &titleBarActions.rightClick,
+          &titleBarActions.scrollUp, &titleBarActions.scrollDown}) {
+      if (*action) {
+        add(**action);
+      }
+    }
     std::ranges::sort(roots);
     roots.erase(std::ranges::unique(roots).begin(), roots.end());
     return roots;
@@ -280,7 +300,7 @@ namespace umbriel {
             || before.workspaceRules != after.workspaceRules
             || before.appearance.totalBorderWidth() != after.appearance.totalBorderWidth()
             || before.appearance.tabBar != after.appearance.tabBar
-            || before.appearance.titleBar != after.appearance.titleBar,
+            || !sameTitleBarGeometry(before.appearance.titleBar, after.appearance.titleBar),
         .sceneBlur = sceneBlur,
         // [colors] owns the border, backdrop, insert-hint, and shadow colors, so
         // any color edit refreshes window chrome.

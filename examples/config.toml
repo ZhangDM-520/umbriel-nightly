@@ -156,6 +156,13 @@ radius = 3
 # title_shadow = true # Dark edge under the title and around the symbols, on any bar color.
 # title_contrast = true # Reverse the title, and a symbol on the bar or on its button color, when it would vanish.
 # title_contrast_sample = false # "window" only, needs title_contrast: sample the edge so the title and bare symbols can reverse there.
+#
+# [appearance.title_bar.actions]
+# double_click = "window-toggle-maximize" # Action on left double-click; "" disables it.
+# middle_click = "window-close" # Action on middle-click (unset by default).
+# right_click = "window-toggle-floating" # Action on right-click (unset by default).
+# scroll_up = "workspace-previous" # Action on vertical wheel up over the bar (unset by default).
+# scroll_down = "workspace-next" # Action on vertical wheel down over the bar (unset by default).
 
 # Optional button palette. Glyph colors also apply when button backgrounds are off.
 # [colors.title_bar]
