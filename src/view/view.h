@@ -273,6 +273,10 @@ namespace umbriel {
     bool borderUnfocused();
     // Opacity multiplier the overview applies to windows it leaves on screen (pinned ones) while it opens and closes.
     void setOverviewOpacity(float opacity);
+    // Runtime opacity override actions (window-set-opacity / window-modify-opacity).
+    void setOpacityOverride(double opacity);
+    void modifyOpacityOverride(double delta);
+    void clearOpacityOverride();
     wlr_scene_tree* homeTree() const;
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
@@ -788,6 +792,7 @@ namespace umbriel {
     // the one a scratchpad restore set for the fade it is running.
     AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
+    void applyOpacityTarget(double target, double contentTarget);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
@@ -1389,6 +1394,7 @@ namespace umbriel {
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_contentRuleOpacity{1.0};
+    std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
     std::optional<int64_t> m_lastBackgroundTickMsec;
