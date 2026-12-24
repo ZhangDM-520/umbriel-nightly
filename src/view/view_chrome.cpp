@@ -34,7 +34,9 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  int View::titleBarHeight() const {
+  int View::titleBarHeight() const { return m_titleBarIsOverlay ? 0 : titleBarVisualHeight(); }
+
+  int View::titleBarVisualHeight() const {
     if (!wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode))
         || scheduledFullscreen()
         || (m_tiled && m_workspace != nullptr && m_workspace->inTabGroup(this))) {
@@ -116,13 +118,22 @@ namespace umbriel {
     if (!m_mapped) {
       return;
     }
-    const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
-    if (previousHeight != titleBarHeight()) {
+    const int previousReservedHeight = m_ssdFrame != nullptr ? m_ssdFrame->reservedHeight() : 0;
+    const int previousVisualHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarVisualHeight() : 0;
+    const bool previousOverlay = m_ssdFrame != nullptr && m_ssdFrame->titleBarIsOverlay();
+    if (previousReservedHeight != titleBarHeight()) {
       placementFactsChanged();
+    }
+    if (previousReservedHeight != titleBarHeight()
+        || previousVisualHeight != titleBarVisualHeight()
+        || previousOverlay != m_titleBarIsOverlay) {
       m_server->scheduleIpcWindowsEvent();
     }
-    if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
-      m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+    if ((titleBarVisualHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
+      m_ssdFrame = std::make_unique<SsdFrame>(
+          chromeParent(), TabLabelCache::shared(), m_sceneTree, m_server->colorManager(),
+          wl_display_get_event_loop(m_server->display())
+      );
     }
     if (m_ssdFrame == nullptr) {
       return;
@@ -132,6 +143,7 @@ namespace umbriel {
         && hints.maxWidth == hints.minWidth
         && hints.maxHeight > 0
         && hints.maxHeight == hints.minHeight;
+    m_ssdFrame->setColorSource(m_titleBarColorSource);
     m_ssdFrame->setTitle(title() != nullptr ? title() : "");
     m_ssdFrame->setResizable(!m_tiled && !attachedUtility());
     m_ssdFrame->setMaximizeEnabled(!fixed);
@@ -144,6 +156,7 @@ namespace umbriel {
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
     m_ssdFrame->setBlurLive(m_dragBlurLive);
+    m_ssdFrame->setContentSurface(rootSurface(), geometryBox());
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();
     layoutChromeAttachment(content.width, content.height);
@@ -348,6 +361,7 @@ namespace umbriel {
         && !m_outerBorderColorAnim.animating()
         && !m_focusDim.animating()
         && !m_ruleOpacity.animating()
+        && !m_contentRuleOpacity.animating()
         && !m_ruleBlur.animating()) {
       return;
     }
@@ -355,6 +369,7 @@ namespace umbriel {
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_focusDim.snap(m_focusDim.target());
     m_ruleOpacity.snap(m_ruleOpacity.target());
+    m_contentRuleOpacity.snap(m_contentRuleOpacity.target());
     m_ruleBlur.snap(m_ruleBlur.target());
     setFadeAlpha(m_fadeAlpha);
     updateBlur();
@@ -538,13 +553,15 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
-        blurOptions(), clientBlur
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveContentOpacity(),
+        surfaceBlurAlpha(), blurOptions(), clientBlur
     );
   }
 
   void View::updateShadow() {
-    if (scheduledFullscreen() || m_maximizedToEdges) {
+    // An unmap commit can carry a non-zero xdg window geometry; never re-enable the shadow while unmapped
+    // (pinned by render/unmap_shadow_linger).
+    if (!m_mapped || scheduledFullscreen() || m_maximizedToEdges) {
       m_decoration.hideShadow();
       return;
     }
@@ -582,6 +599,12 @@ namespace umbriel {
     layoutChromeAttachment(contentWidth, contentHeight);
   }
 
+  void View::setAttachedEdges(std::uint32_t edges) {
+    if (m_decoration.setAttachedEdges(edges) && m_mapped) {
+      updateBorderGeometry();
+    }
+  }
+
   void View::setChromeAttachment(std::unique_ptr<ViewChromeAttachment> attachment) {
     m_chromeAttachment = std::move(attachment);
     if (m_chromeAttachment == nullptr) {
@@ -614,7 +637,8 @@ namespace umbriel {
         .contentHeight = contentHeight,
         .borderInset = borderInset(),
         .cornerRadius = m_maximizedToEdges ? 0 : decorationCornerRadius(),
-        .titleBarHeight = titleBarHeight(),
+        .titleBarHeight = titleBarVisualHeight(),
+        .titleBarIsOverlay = m_titleBarIsOverlay,
         .scale = output != nullptr ? output->wlr()->scale : 1.0F,
         .suppressed = !m_mapped || scheduledFullscreen() || currentFullscreen(),
     };

@@ -27,6 +27,8 @@ Arguments follow the action name as separate words. On the command line each wor
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
 | `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
+| `<opacity\|reset> [--window <window-id>]`                          | `window-set-opacity` only: opacity in `0.0` to `1.0`, or `reset` to clear the runtime override and fall back to rules and defaults                                                                                                                                   |
+| `<delta> [--window <window-id>]`                                   | `window-modify-opacity` only: signed non-zero opacity change in `-1.0` to `1.0`, clamped to `0.0`..`1.0`                                                                                                                                                             |
 
 Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
 
@@ -71,7 +73,7 @@ By default, `screenshot-region` freezes the desktop and waits for confirmation a
 
 Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
-You can select a region in the workspace overview or window spread. Finish any drag or gesture first. Capturing or cancelling leaves the view open.
+You can select a region while a game locks or confines the pointer, or in the workspace overview or window spread. Finish any mouse drag first. Starting a selection cancels a touchpad swipe. With `freeze_screen` enabled, the captured image shows the moment you started the selection.
 
 Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 
@@ -110,7 +112,7 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `output-focus-right`             | Focus the output to the right                         |
 | `output-focus-up`                | Focus the output above                                |
 | `window-focus <window-id>`       | Focus a window, revealing it from a hidden scratchpad |
-| `window-focus-down`              | Focus the next window down in the column              |
+| `window-focus-down`              | Focus the window below                                |
 | `window-focus-last`              | Focus the previously focused window                   |
 | `window-focus-left`              | Focus the window to the left                          |
 | `window-focus-next`              | Focus the next window in layout order                 |
@@ -123,9 +125,11 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `window-focus-previous`          | Focus the previous window in layout order             |
 | `window-focus-right`             | Focus the window to the right                         |
 | `window-focus-switch-floating`   | Focus the last window of the opposite floating state  |
-| `window-focus-up`                | Focus the next window up in the column                |
+| `window-focus-up`                | Focus the window above                                |
 | `window-focus-warp <window-id>`  | Focus or reveal a window and warp the cursor to it    |
 | `workspace-focus-last`           | Focus the previously active workspace                 |
+
+In every layout, `window-focus-left`, `window-focus-right`, `window-focus-up`, and `window-focus-down` search a 90-degree sector from the focused window's center. Exact diagonals count as left or right. Among tiled and floating windows with centers in that sector, the nearest center wins by straight-line distance. Workspace order breaks ties. If the sector is empty, focus stays put. Use `window-focus-next` or `window-focus-previous` to cycle through windows, including those with the same center.
 
 ## Move & size
 
@@ -202,25 +206,27 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 
 `window-toggle-floating` requires a tiling layout. Windows in a stacking layout already float and cannot be tiled individually.
 
-| Action                                 | Effect                                                     |
-| -------------------------------------- | ---------------------------------------------------------- |
-| `column-hide-tab-bar`                  | Hide the focused tab group's bar; its tabs take the space  |
-| `column-move-tab-next`                 | Move the focused tab one place later among its tabs        |
-| `column-move-tab-previous`             | Move the focused tab one place earlier among its tabs      |
-| `column-set-display <normal\|tabbed>`  | Show the rows around the focused window as tabs or stacked |
-| `column-show-tab-bar`                  | Show the focused tab group's bar                           |
-| `column-toggle-tab-bar`                | Show or hide the focused tab group's bar                   |
-| `column-toggle-tabbed`                 | Tab the rows around the focused window, or stack its tabs  |
-| `window-close [<window-id>]`           | Close the focused window, or the given window              |
-| `window-kill [<window-id>]`            | Forcefully close the focused or given window's client      |
-| `window-minimize [<window-id>]`        | Minimize the focused floating window, or the given window  |
-| `window-restore-minimized`             | Restore the latest minimized window on this workspace      |
-| `window-toggle-floating [<window-id>]` | Float or tile the focused window, or the given window      |
-| `window-toggle-fullscreen`             | Toggle fullscreen or exit a window covering the focus      |
-| `window-toggle-maximize`               | Toggle maximize for the focused window                     |
-| `window-toggle-maximize-to-edges`      | Toggle maximize without gaps, struts, or borders           |
-| `window-toggle-pinned`                 | Pin the focused window above other windows                 |
-| `window-toggle-windowed-fullscreen`    | Tell the window it is fullscreen while it keeps its size   |
+| Action                                                       | Effect                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `column-hide-tab-bar`                                        | Hide the focused tab group's bar; its tabs take the space  |
+| `column-move-tab-next`                                       | Move the focused tab one place later among its tabs        |
+| `column-move-tab-previous`                                   | Move the focused tab one place earlier among its tabs      |
+| `column-set-display <normal\|tabbed>`                        | Show the rows around the focused window as tabs or stacked |
+| `column-show-tab-bar`                                        | Show the focused tab group's bar                           |
+| `column-toggle-tab-bar`                                      | Show or hide the focused tab group's bar                   |
+| `column-toggle-tabbed`                                       | Tab the rows around the focused window, or stack its tabs  |
+| `window-close [<window-id>]`                                 | Close the focused window, or the given window              |
+| `window-kill [<window-id>]`                                  | Forcefully close the focused or given window's client      |
+| `window-minimize [<window-id>]`                              | Minimize the focused floating window, or the given window  |
+| `window-modify-opacity <delta> [--window <window-id>]`       | Adjust the window's opacity by a signed delta              |
+| `window-restore-minimized`                                   | Restore the latest minimized window on this workspace      |
+| `window-set-opacity <opacity\|reset> [--window <window-id>]` | Set the window's opacity or reset it to default            |
+| `window-toggle-floating [<window-id>]`                       | Float or tile the focused window, or the given window      |
+| `window-toggle-fullscreen`                                   | Toggle fullscreen or exit a window covering the focus      |
+| `window-toggle-maximize`                                     | Toggle maximize for the focused window                     |
+| `window-toggle-maximize-to-edges`                            | Toggle maximize without gaps, struts, or borders           |
+| `window-toggle-pinned`                                       | Pin the focused window above other windows                 |
+| `window-toggle-windowed-fullscreen`                          | Tell the window it is fullscreen while it keeps its size   |
 
 Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 
@@ -371,7 +377,7 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - Workspace `next`, `previous`, `move-up`, and `move-down` do not wrap.
 - A whole-column move preserves order, proportions, and column extent. Between scrolling workspaces, it also preserves tab groups, their selected tabs, and individual tab-bar visibility overrides.
 - Moving a multi-window column into Dwindle creates separate tiles.
-- `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout a tab group is one row of its column: `window-focus-up` and `window-focus-down` step over it, and `window-move-up` and `window-move-down` take a tab out of it or a window into it. In a tabbed master area they step through its tabs without wrapping.
+- Directional focus considers only the active tab of each [tab group](tab-groups.md). `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout, `window-move-up` and `window-move-down` take a tab out of a group or a window into it. In a tabbed master area they reorder tabs without wrapping.
 - Floating and pinned behavior is described in [Layout](layout.md) and [Scratchpads](scratchpad.md).
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
 - `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.

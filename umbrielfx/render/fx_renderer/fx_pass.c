@@ -2396,41 +2396,43 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     return;
   }
 
-  struct tex_shader* shader = NULL;
-
-  bool use_effects =
-      !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
+  const bool has_sampling_clip = !wlr_fbox_empty(&fx_options->sampling_clip_box);
+  bool use_effects = has_sampling_clip
+      || !fx_corner_fradii_is_empty(&fx_options->corners)
+      || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
   // the same fetch as before the clamp existed, so a driver only ever sees
   // the extra uniform on fractionally cropped surfaces. Clamping in every
   // fetch caused constant flicker and tearing on NVIDIA.
   bool use_clamp = !wlr_fbox_empty(&fx_options->sample_box);
+  bool use_box = fx_options->downsample_box;
+  enum fx_tex_shader_source source;
   switch (texture->target) {
   case GL_TEXTURE_2D:
-    if (texture->has_alpha) {
-      shader = use_clamp ? (use_effects ? &renderer->shaders.tex_clamp_effects_rgba : &renderer->shaders.tex_clamp_rgba)
-                         : (use_effects ? &renderer->shaders.tex_effects_rgba : &renderer->shaders.tex_rgba);
-    } else {
-      shader = use_clamp ? (use_effects ? &renderer->shaders.tex_clamp_effects_rgbx : &renderer->shaders.tex_clamp_rgbx)
-                         : (use_effects ? &renderer->shaders.tex_effects_rgbx : &renderer->shaders.tex_rgbx);
-    }
+    source = texture->has_alpha ? SHADER_SOURCE_TEXTURE_RGBA : SHADER_SOURCE_TEXTURE_RGBX;
     break;
   case GL_TEXTURE_EXTERNAL_OES:
-    // EGL_EXT_image_dma_buf_import_modifiers requires
-    // GL_OES_EGL_image_external
     assert(renderer->exts.OES_egl_image_external);
-    shader = use_clamp ? (use_effects ? &renderer->shaders.tex_clamp_effects_ext : &renderer->shaders.tex_clamp_ext)
-                       : (use_effects ? &renderer->shaders.tex_effects_ext : &renderer->shaders.tex_ext);
+    source = SHADER_SOURCE_TEXTURE_EXTERNAL;
     break;
   default:
     abort();
   }
-
+  struct tex_shader* shader = &renderer->shaders.tex[source][use_effects][use_clamp][use_box];
   struct wlr_box dst_box;
+
   struct wlr_fbox src_fbox;
   wlr_render_texture_options_get_src_box(options, &src_fbox);
   wlr_render_texture_options_get_dst_box(options, &dst_box);
   float alpha = wlr_render_texture_options_get_alpha(options);
+
+  float box_ratio_x = 1.0f, box_ratio_y = 1.0f;
+  if (use_box) {
+    int dst_width = dst_box.width, dst_height = dst_box.height;
+    wlr_output_transform_coords(options->transform, &dst_width, &dst_height);
+    box_ratio_x = fmax(src_fbox.width / dst_width, 1.0);
+    box_ratio_y = fmax(src_fbox.height / dst_height, 1.0);
+  }
 
   const struct wlr_box* clip_box = &dst_box;
   if (!wlr_box_empty(fx_options->clip_box)) {
@@ -2456,15 +2458,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   TRACY_ZONE_TEXT_f("dst_box (WxH, X, Y): %dx%d, %d, %d", dst_box.width, dst_box.height, dst_box.x, dst_box.y);
   TRACY_ZONE_TEXT_f("clip_box (WxH, X, Y): %dx%d, %d, %d", clip_box->width, clip_box->height, clip_box->x, clip_box->y);
   TRACY_ZONE_TEXT_f("src_box (WxH, X, Y): %lfx%lf, %lf, %lf", src_fbox.width, src_fbox.height, src_fbox.x, src_fbox.y);
-  TRACY_ZONE_TEXT_f(
-      "Shader Type: %s",
-      use_effects ? (shader == &renderer->shaders.tex_effects_rgba       ? "Effects RGBA"
-                         : shader == &renderer->shaders.tex_effects_rgbx ? "Effects RGBX"
-                                                                         : "Effects EXT")
-                  : (shader == &renderer->shaders.tex_rgba       ? "RGBA"
-                         : shader == &renderer->shaders.tex_rgbx ? "RGBX"
-                                                                 : "EXT")
-  );
+  TRACY_ZONE_TEXT_f("Texture shader: source=%d effects=%d clamp=%d box=%d", source, use_effects, use_clamp, use_box);
   push_fx_debug(renderer);
 
   if (options->wait_timeline != NULL) {
@@ -2500,7 +2494,16 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   } else {
     pixman_region32_init_rect(&clip_region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
   }
-  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
+  if (has_sampling_clip) {
+    const struct wlr_fbox* s = &fx_options->sampling_clip_box;
+    const int left = (int)floor(s->x);
+    const int top = (int)floor(s->y);
+    const int right = (int)ceil(s->x + s->width);
+    const int bottom = (int)ceil(s->y + s->height);
+    pixman_region32_intersect_rect(
+        &clip_region, &clip_region, left, top, right > left ? right - left : 0, bottom > top ? bottom - top : 0
+    );
+  } else if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
     // Corner antialiasing extends outside the rounding rectangle. A corner
     // box inside a larger texture must still confine content to its raster edges.
     pixman_region32_intersect_rect(
@@ -2545,6 +2548,10 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
 
   glUniform1i(shader->tex, 0);
   glUniform1f(shader->alpha, alpha);
+  if (use_box) {
+    glUniform2f(shader->box_ratio, box_ratio_x, box_ratio_y);
+    glUniform2f(shader->box_texture_size, options->texture->width, options->texture->height);
+  }
 
   struct wlr_color_primaries primaries_srgb;
   wlr_color_primaries_from_named(&primaries_srgb, WLR_COLOR_NAMED_PRIMARIES_SRGB);
@@ -2594,6 +2601,12 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
       fx_options->luminances != NULL ? fx_options->luminances->max : 100.0F
   );
   glUniform1i(shader->target_tf, color_passthrough ? 0 : target_tf);
+  if (use_box) {
+    // A passthrough draw converts nothing, so its content already sits in the pass's target space: an SDR
+    // swapchain, which the compositor writes sRGB-encoded, or extended linear behind colour management. The box
+    // average needs that curve, which the collapsed source_tf no longer carries.
+    glUniform1i(shader->box_tf, color_passthrough ? (GLint)target_tf : 0);
+  }
   glUniform1i(shader->map_hdr_to_sdr, fx_options->map_hdr_to_sdr);
 
   glUniform1f(shader->discard_transparent, fx_options->discard_transparent);
@@ -2604,8 +2617,13 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   if (use_effects) {
     struct fx_corner_fradii corners = fx_options->corners;
 
-    glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
-    glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
+    if (has_sampling_clip) {
+      glUniform2f(shader->effects.size, fx_options->sampling_clip_box.width, fx_options->sampling_clip_box.height);
+      glUniform2f(shader->effects.position, fx_options->sampling_clip_box.x, fx_options->sampling_clip_box.y);
+    } else {
+      glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
+      glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
+    }
     uniform_corner_radii_set(&shader->effects.radius, &corners);
 
     glUniform2f(shader->effects.clip_size, clipped_region_box.width, clipped_region_box.height);
@@ -2988,8 +3006,29 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   } else {
     pixman_region32_init_rect(&clip_region, options->box.x, options->box.y, options->box.width, options->box.height);
   }
+  const bool has_sampling_hole = !wlr_fbox_empty(&options->sampling_hole);
+  const struct wlr_fbox hole = has_sampling_hole ? options->sampling_hole
+                                                 : (struct wlr_fbox){
+                                                       .x = options->clipped_region.area.x,
+                                                       .y = options->clipped_region.area.y,
+                                                       .width = options->clipped_region.area.width,
+                                                       .height = options->clipped_region.area.height,
+                                                   };
+  struct wlr_box cpu_clip = options->clipped_region.area;
+  if (has_sampling_hole) {
+    const int left = (int)ceil(hole.x);
+    const int top = (int)ceil(hole.y);
+    const int right = (int)floor(hole.x + hole.width);
+    const int bottom = (int)floor(hole.y + hole.height);
+    cpu_clip = (struct wlr_box){
+        .x = left,
+        .y = top,
+        .width = right > left ? right - left : 0,
+        .height = bottom > top ? bottom - top : 0,
+    };
+  }
   // border_color_interior relies on both bars of this cross staying unpainted.
-  apply_clip_region(&clip_region, &options->clipped_region.area, &options->clipped_region.corners, false);
+  apply_clip_region(&clip_region, &cpu_clip, &options->clipped_region.corners, false);
   render_pass_mark_updated(pass, &options->box, &clip_region);
 
   TRACY_BOTH_ZONES_START(renderer);
@@ -3001,8 +3040,8 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   set_proj_matrix(shader.proj, pass->projection_matrix, &options->box);
   glUniform4f(shader.color, outer_color.r, outer_color.g, outer_color.b, outer_color.a);
   glUniform4f(shader.inner_color, inner_color.r, inner_color.g, inner_color.b, inner_color.a);
-  glUniform2f(shader.clip_size, options->clipped_region.area.width, options->clipped_region.area.height);
-  glUniform2f(shader.clip_position, options->clipped_region.area.x, options->clipped_region.area.y);
+  glUniform2f(shader.clip_size, hole.width, hole.height);
+  glUniform2f(shader.clip_position, hole.x, hole.y);
   uniform_corner_radii_set(&shader.inner_radius, &options->clipped_region.corners);
   uniform_corner_radii_set(&shader.seam_radius, &options->seam_corners);
   uniform_corner_radii_set(&shader.outer_radius, &options->outer_corners);

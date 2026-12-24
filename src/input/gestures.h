@@ -24,10 +24,14 @@ namespace umbriel {
     Gestures(const Gestures&) = delete;
     Gestures& operator=(const Gestures&) = delete;
 
+    void cancelActive();
     void cancelForOutput(Output* output);
     // Settle every compositor-owned gesture before a layout change replaces the
     // objects and axes it captured. Client-forwarded gestures are left alone.
     void cancelForLayoutChange();
+    // Settle any active touchpad gesture (or cancel a forwarded swipe), leaving
+    // pointer-button scroll grabs untouched.
+    void settleActive();
     // Ends an in-flight workspace swipe without settling its slide, for the overview to finish on the filmstrip.
     // `target` is where a release would land, the starting workspace when it would snap back; `offset` is the swipe's
     // position relative to it in rows. `group` is null when no swipe was in flight.
@@ -72,7 +76,6 @@ namespace umbriel {
     void handleHoldBegin(void* data);
     void handleHoldEnd(void* data);
 
-    void cancelActive();
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);

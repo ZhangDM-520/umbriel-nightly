@@ -159,9 +159,18 @@ struct fx_render_texture_options {
   // decode when one of these is set.
   float transfer_function_power;
   struct wlr_color_transform* decode_transform;
+  // Area (box) averaging for a minified source instead of the single-tap
+  // fetch. The pass derives the per-axis footprint from the source and
+  // destination extents; up to 4:1 on an axis every texel that axis covers is
+  // weighted by its area in linear light. Only set when the draw is actually
+  // minifying.
+  bool downsample_box;
   // Unrounded destination in render-buffer pixels, for texture coordinates and
   // filter footprint. Empty uses base.dst_box for both sampling and rasterization.
   struct wlr_fbox sampling_box;
+  // Unrounded clip rectangle in render-buffer pixels for continuous corner_alpha()
+  // edges (both rounded and straight) matching wlr_scene_border's sampling_hole.
+  struct wlr_fbox sampling_clip_box;
 };
 
 struct fx_render_rect_options {
@@ -184,6 +193,7 @@ struct fx_render_border_options {
   struct wlr_box box;
   const pixman_region32_t* clip;
   struct clipped_fregion clipped_region;
+  struct wlr_fbox sampling_hole;
   struct fx_corner_fradii seam_corners;
   struct fx_corner_fradii outer_corners;
   float inner_width;

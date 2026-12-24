@@ -3,6 +3,7 @@
 #include "config/keybind_parse.h"
 
 #include <string>
+#include <string_view>
 
 namespace umbriel {
 
@@ -22,9 +23,15 @@ namespace umbriel {
   // non-sentinel action is advertised.
   bool actionRegistryComplete();
 
+  bool activateWorkspaceById(Server& server, std::string_view id, const std::string& output);
+
   // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
   // land proportionally via their remembered usable-area fraction. With `follow` clear the window lands on `target`
   // while the seat stays on the source workspace and the cursor stays where it was.
   void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true);
+
+  // True when `action` would move, resize, retab or reframe a window. A scratchpad arranges its members, so one the
+  // pointer is carrying must refuse these instead of letting the layout move it under the grab.
+  bool actionMovesCarriedWindow(Server& server, const Keybind& bind);
 
 } // namespace umbriel

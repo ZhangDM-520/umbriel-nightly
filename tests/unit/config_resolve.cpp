@@ -186,6 +186,31 @@ UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout)
   CHECK_EQ(*globalDefault.scrolling.defaultExtentFraction, 0.2);
 }
 
+UMBRIEL_TEST(outputStripAlignmentInheritsAndAllowsWorkspaceOverrides) {
+  using umbriel::UnderfullStripAlign;
+  Config config;
+  config.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Start;
+  OutputRule output;
+  output.name = "DP-1";
+  output.layout.scrolling.underfullStripAlign = UnderfullStripAlign::End;
+  config.outputs.push_back(std::move(output));
+  WorkspaceConfig rule;
+  rule.name = "dev";
+  rule.layout.scrolling.centerUnderfullStrip = true;
+  config.workspaceRules.push_back(std::move(rule));
+
+  const auto alignment = [&](const char* connector, const char* name) {
+    return umbriel::resolveWorkspaceLayout(config, identity(connector), name, 0).scrolling.underfullStrip;
+  };
+  CHECK(alignment("DP-2", "chat") == UnderfullStripAlign::Start);
+  CHECK(alignment("DP-1", "chat") == UnderfullStripAlign::End);
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
+  config.workspaceRules.front().layout.scrolling.centerUnderfullStrip = false;
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Start);
+  config.workspaceRules.front().layout.scrolling.underfullStripAlign = UnderfullStripAlign::Center;
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
+}
+
 UMBRIEL_TEST(outputLayoutModePrecedesWorkspaceRulesAndFollowsGlobalLayout) {
   Config config;
   config.layout.mode = LayoutMode::Scrolling;
@@ -547,6 +572,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   app.focusOnActivate = false;
   app.vrr = VrrMode::Disabled;
   app.allowTearing = false;
+  app.supersample = false;
   app.allowShortcutsInhibit = false;
   app.hdr = umbriel::HdrMode::Off;
   app.defaultPosition = umbriel::WindowPosition{
@@ -562,6 +588,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   title.focusOnActivate = true;
   title.vrr = VrrMode::Always;
   title.allowTearing = true;
+  title.supersample = true;
   title.allowShortcutsInhibit = true;
   title.hdr = umbriel::HdrMode::On;
   title.defaultPinned = false;
@@ -590,6 +617,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   CHECK(resolved.focusOnActivate && *resolved.focusOnActivate);
   CHECK(resolved.vrr == VrrMode::Always);
   CHECK(resolved.allowTearing && *resolved.allowTearing);
+  CHECK(resolved.supersample && *resolved.supersample);
   CHECK(resolved.allowShortcutsInhibit && *resolved.allowShortcutsInhibit);
   CHECK(resolved.hdr == umbriel::HdrMode::On);
 
@@ -599,6 +627,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   CHECK(appOnly.defaultScrollingColumnOrder && *appOnly.defaultScrollingColumnOrder == 20);
   CHECK(appOnly.vrr == VrrMode::Disabled);
   CHECK(appOnly.allowTearing && !*appOnly.allowTearing);
+  CHECK(appOnly.supersample && !*appOnly.supersample);
   CHECK(appOnly.allowShortcutsInhibit && !*appOnly.allowShortcutsInhibit);
   CHECK(appOnly.hdr == umbriel::HdrMode::Off);
 
@@ -1419,6 +1448,27 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   CHECK(!umbriel::resolveLayerRules(config, std::nullopt, umbriel::LayerShellLayer::Top, 0).blur);
 }
 
+UMBRIEL_TEST(layerRulesResolveSupersample) {
+  Config config;
+  CHECK(!umbriel::resolveLayerRules(config, "overlay", umbriel::LayerShellLayer::Overlay, 0).supersample);
+
+  LayerRule optOut;
+  optOut.namespacePatterns.add("^overlay$");
+  optOut.supersample = false;
+  config.layerRules.push_back(std::move(optOut));
+
+  const auto resolved = umbriel::resolveLayerRules(config, "overlay", umbriel::LayerShellLayer::Overlay, 0);
+  CHECK(resolved.supersample && !*resolved.supersample);
+  CHECK(!umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, 0).supersample);
+
+  LayerRule optIn;
+  optIn.namespacePatterns.add("^overlay$");
+  optIn.supersample = true;
+  config.layerRules.push_back(std::move(optIn));
+  const auto later = umbriel::resolveLayerRules(config, "overlay", umbriel::LayerShellLayer::Overlay, 0);
+  CHECK(later.supersample && *later.supersample);
+}
+
 UMBRIEL_TEST(layerRulesAcceptSeveralNamespacePatterns) {
   Config config;
 
@@ -1705,6 +1755,61 @@ UMBRIEL_TEST(windowRuleMatchingCapsOverlongClientTitles) {
   const std::string lateTitle = std::string(2048, 'a') + "needle";
   const auto late = umbriel::resolveWindowRules(config, "app", lateTitle, std::nullopt, ContentType::None, {}, 0);
   CHECK(!late.defaultFloating.has_value());
+}
+
+UMBRIEL_TEST(windowRuleContentOpacityResolvesIndependentlyFromOpacity) {
+  Config config;
+  const auto resolve = [&](std::string_view appId, std::string_view title) {
+    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+  };
+
+  WindowRule contentOnly;
+  contentOnly.appIdPatterns.add("^term$");
+  contentOnly.contentOpacity = 0.7;
+  config.windowRules.push_back(contentOnly);
+
+  const auto first = resolve("term", "shell");
+  CHECK(!first.opacity.has_value());
+  CHECK(first.contentOpacity.has_value());
+  CHECK_EQ(*first.contentOpacity, 0.7);
+
+  // Same rule setting both opacity and content_opacity preserves both independently.
+  WindowRule both;
+  both.appIdPatterns.add("^editor$");
+  both.opacity = 0.9;
+  both.contentOpacity = 0.6;
+  config.windowRules.push_back(both);
+
+  const auto editor = resolve("editor", "main.cpp");
+  CHECK(editor.opacity.has_value());
+  CHECK_EQ(*editor.opacity, 0.9);
+  CHECK(editor.contentOpacity.has_value());
+  CHECK_EQ(*editor.contentOpacity, 0.6);
+
+  // A later rule setting only opacity must NOT clear an earlier rule's content_opacity.
+  WindowRule laterOpacity;
+  laterOpacity.appIdPatterns.add("^term$");
+  laterOpacity.opacity = 0.85;
+  config.windowRules.push_back(laterOpacity);
+
+  const auto stacked = resolve("term", "shell");
+  CHECK(stacked.opacity.has_value());
+  CHECK_EQ(*stacked.opacity, 0.85);
+  CHECK(stacked.contentOpacity.has_value());
+  CHECK_EQ(*stacked.contentOpacity, 0.7);
+
+  // A later rule setting content_opacity overrides only content_opacity.
+  WindowRule laterContent;
+  laterContent.appIdPatterns.add("^term$");
+  laterContent.titlePatterns.add("^dim$");
+  laterContent.contentOpacity = 0.4;
+  config.windowRules.push_back(laterContent);
+
+  const auto overridden = resolve("term", "dim");
+  CHECK(overridden.opacity.has_value());
+  CHECK_EQ(*overridden.opacity, 0.85);
+  CHECK(overridden.contentOpacity.has_value());
+  CHECK_EQ(*overridden.contentOpacity, 0.4);
 }
 
 int main() { return RUN_TESTS(); }

@@ -58,13 +58,15 @@ outer = "#1A1A1FFF"
 background_tint = "#10101430"
 workspace_background = "#00000044"
 badge = "#7AA3FFFF"
+# shadow = "#0000007F" # Optional; defaults to colors.shadow.
 ```
 
-| Key                    | Description                                |
-| ---------------------- | ------------------------------------------ |
-| `background_tint`      | Tint over the desktop behind the overview. |
-| `workspace_background` | Background behind each workspace preview.  |
-| `badge`                | Shortcut badge color.                      |
+| Key                    | Description                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `background_tint`      | Tint over the desktop behind the overview.                                              |
+| `workspace_background` | Background behind each workspace preview.                                               |
+| `badge`                | Shortcut badge color.                                                                   |
+| `shadow`               | Shadow color for workspace previews and spread thumbnails; defaults to `colors.shadow`. |
 
 See [Workspace overview](workspaces-overview.md#settings-and-behavior) and [Spread overview](spread-overview.md) for overview behavior.
 
@@ -75,7 +77,7 @@ See [Workspace overview](workspaces-overview.md#settings-and-behavior) and [Spre
 prefer_no_csd = true
 border_width = 2
 outer_border_width = 0
-corner_radius = 10
+corner_radius = 12
 corner_shape = "smooth"
 drag_opacity = 0.75
 opaque_fullscreen = true
@@ -86,10 +88,10 @@ opaque_fullscreen = true
 | `prefer_no_csd`      | `true`     | Ask applications to leave decorations to Umbriel. The [title bar](title-bars.md) is set separately.                                    |
 | `border_width`       | `2`        | Inner border width in logical pixels.                                                                                                  |
 | `outer_border_width` | `0`        | Outer ring width in logical pixels.                                                                                                    |
-| `corner_radius`      | `10`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
+| `corner_radius`      | `12`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
 | `corner_shape`       | `"smooth"` | `"smooth"` corners ease out of the straight edges; `"circular"` uses plain circular arcs. Full-radius corners stay circles either way. |
 | `drag_opacity`       | `0.75`     | Opacity while dragging a window.                                                                                                       |
-| `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                                                            |
+| `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore window rule `opacity` and `content_opacity`.                                      |
 
 - Borders draw outside the window content and count in layout spacing.
 - A [window rule](window-rules-appearance.md#borders-corners-and-shadow) can override the border widths and corner radius for matching windows.
@@ -97,6 +99,44 @@ opaque_fullscreen = true
 
 > [!NOTE]
 > Restart applications after changing `prefer_no_csd`; they read it when they connect.
+
+## Drag pill
+
+Optional floating capsule(s) rendered inside the focused window (both tiled and floating), inset from the client content edge(s), for joystick-style window movement. Hidden on maximized or fullscreen windows, in overview, during session lock, or during manual drags.
+
+```toml
+[appearance.drag_pill]
+enabled = false
+gap = 12
+length = 52
+thickness = 6
+opacity = 0.3
+sensitivity = 1.0
+edges = { top = true, bottom = false, left = false, right = false }
+double_click = "window-toggle-maximize"
+# middle_click = "window-close"
+# right_click = "window-toggle-floating"
+# scroll_up = "spawn noctalia msg volume-up"
+# scroll_down = "spawn noctalia msg volume-down"
+```
+
+| Key            | Default                                                       | Description                                                                                                                                 |
+| -------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`      | `false`                                                       | Show the floating drag pill(s) inside the focused window.                                                                                   |
+| `gap`          | `12`                                                          | Inset from the inner window content edge in logical pixels (scales with display).                                                           |
+| `length`       | `52`                                                          | Capsule length along the window edge in logical pixels.                                                                                     |
+| `thickness`    | `6`                                                           | Capsule thickness across the window edge in logical pixels.                                                                                 |
+| `opacity`      | `0.3`                                                         | Resting opacity when inactive (`0.0` to `1.0`). Uses `colors.border.unfocused` at rest and `colors.border.focused` when hovered or dragged. |
+| `sensitivity`  | `1.0`                                                         | Multiplier on the radial joystick movement curve (`0.25` to `5.0`).                                                                         |
+| `edges`        | `{ top = true, bottom = false, left = false, right = false }` | Which content edges display a drag pill (`top`/`bottom` horizontal, `left`/`right` vertical).                                               |
+| `double_click` | `"window-toggle-maximize"`                                    | Action run on left double-click (`""` disables it). Uses the same action syntax as keybinds.                                                |
+| `middle_click` | unset                                                         | Action run on middle-click (`""` disables it).                                                                                              |
+| `right_click`  | unset                                                         | Action run on right-click (`""` disables it).                                                                                               |
+| `scroll_up`    | unset                                                         | Action run per upward wheel notch over a pill (`""` disables it).                                                                           |
+| `scroll_down`  | unset                                                         | Action run per downward wheel notch over a pill (`""` disables it).                                                                         |
+
+- Each enabled edge renders an independent capsule inset from the client content area (below any compositor titlebar).
+- Dragging stretches the grabbed pill toward the pointer, fades out any other active pills, and moves the window with nonlinear joystick scaling (matching `Mod`+drag behavior, including tab groups and drop targets). On maximized windows, joystick dragging is blocked so gestures such as `double_click` work without restoring maximize.
 
 ## Blur
 

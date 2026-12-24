@@ -64,6 +64,7 @@ namespace umbriel {
     if (effects.effects) {
       reconcileEffectSelections();
     }
+    syncDragPill();
     if (effects.animation || effects.effects) {
       effectRegistry().prepare(m_renderer);
     }
@@ -133,9 +134,17 @@ namespace umbriel {
       updateOutputManagerConfig();
       // A disabled output must not keep keyboard focus: pull it onto a live one.
       refocus();
+    }
+    if (effects.surfaceScalePolicy || effects.outputState) {
       // Scale may have changed; every surface must hear about it or scale-aware
       // clients keep mapping input with the stale scale.
       refreshSurfaceScales();
+    }
+    if (effects.surfaceScalePolicy) {
+      // A client may keep its existing buffer when the sampling policy changes.
+      for (const auto& output : m_outputs) {
+        output->scheduleFullFrame();
+      }
     }
     if (effects.tearingPolicy) {
       for (const auto& output : m_outputs) {
@@ -179,6 +188,10 @@ namespace umbriel {
     if (effects.effects && !effects.viewChrome) {
       for (View* view : sortedEffectViews()) {
         view->applyDynamicRules();
+      }
+    } else if (effects.animation && !effects.viewChrome) {
+      for (View* view : sortedEffectViews()) {
+        view->syncAnimationEffects();
       }
     }
     if (effects.animation && m_scratchpadManager != nullptr) {
@@ -243,6 +256,9 @@ namespace umbriel {
         m_overview->forceClose();
       }
       applyConfig(result.effects);
+      if (result.change.appearance || result.change.colors || result.effects.any()) {
+        syncDragPill();
+      }
       if (result.change.general) {
         fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
         if (m_xwayland != nullptr) {

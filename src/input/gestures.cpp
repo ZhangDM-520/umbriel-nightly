@@ -140,6 +140,39 @@ namespace umbriel {
     m_state = State::Idle;
   }
 
+  void Gestures::settleActive() {
+    if (pointerScrollActive()) {
+      return;
+    }
+    const uint32_t now = monotonicMsec();
+    switch (m_state) {
+    case State::Scroll:
+      finishScroll(false, now);
+      break;
+    case State::Switch:
+      finishSwitch(false, now);
+      break;
+    case State::Overview:
+      finishOverview(false, now);
+      break;
+    case State::OverviewSelect:
+      if (Overview* overview = m_server->overview()) {
+        overview->endNavigation(false, now, NavigationSource::Swipe);
+      }
+      m_state = State::Idle;
+      break;
+    case State::Pending:
+      m_state = State::Idle;
+      break;
+    case State::Forward:
+      wlr_pointer_gestures_v1_send_swipe_end(m_server->pointerGestures(), m_server->seat()->wlr(), now, true);
+      m_state = State::Idle;
+      break;
+    case State::Idle:
+      break;
+    }
+  }
+
   Gestures::SwitchPick Gestures::pickSwitchForOverview() {
     if (m_state != State::Switch) {
       return {};
@@ -403,6 +436,10 @@ namespace umbriel {
       const SwipeDirection direction = swipeDirection(m_accumX, m_accumY);
       Overview* overview = m_server->overview();
       if (overview != nullptr && overview->active()) {
+        if (overview->cardDragging()) {
+          m_state = State::Idle;
+          return;
+        }
         if (const auto raise = openOverviewDirection(slots, direction, overview->spread())) {
           beginOverviewGesture(*overview, *raise, false, event->time_msec);
         } else if (swipeAction(slots, direction) == SwipeAction::Workspaces) {
@@ -503,6 +540,10 @@ namespace umbriel {
 
     case State::OverviewSelect: {
       Overview* overview = m_server->overview();
+      if (overview != nullptr && overview->cardDragging()) {
+        m_state = State::Idle;
+        return;
+      }
       if (overview == nullptr || !overview->interactive()) {
         // The overview started closing under the fingers; the rest of this swipe belongs to nothing.
         if (overview != nullptr) {

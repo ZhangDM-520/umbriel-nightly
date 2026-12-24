@@ -69,10 +69,13 @@ namespace umbriel {
   const registry::Choices<HdrMode>& hdrModes();
   const registry::Choices<ContentType>& contentTypes();
   const registry::Choices<LayoutMode>& layoutModes();
+  const registry::Choices<UnderfullStripAlign>& underfullStripAligns();
   // The `layout` keys of a [[workspace]] rule, shared by [[scratchpad]].
   const registry::Fields<WorkspaceLayoutOverrides>& workspaceLayoutFields();
   // Shared by [layout.tabs] and window rules.
   const registry::Choices<ColumnDisplay>& columnDisplays();
+  // Shared by [appearance.title_bar] and the title_bar_color_source window rule.
+  const registry::Choices<TitleBarColorSource>& titleBarColorSources();
   // Shared by [appearance.title_bar] buttons and the title_bar_buttons window rule: an array of distinct buttons, read
   // from the title outward. Unknown or repeated entries are reported and skipped; nullopt when the value is no array.
   std::optional<std::vector<TitleBarButton>> parseTitleBarButtons(const toml::node& node, const std::string& path);

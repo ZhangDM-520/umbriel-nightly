@@ -1,3 +1,4 @@
+#include "config/config.h"
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/cursor_internal.h"
@@ -7,6 +8,7 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "server/server.h"
 #include "server/touch_devices.h"
 #include "view/view.h"
@@ -22,6 +24,8 @@ namespace umbriel {
   } // namespace
 
   using cursor_detail::isXdgPopupSurface;
+  using cursor_detail::kDoubleClickMsec;
+  using cursor_detail::kDoubleClickSlop;
   using cursor_detail::overviewPassthroughLayer;
   using cursor_detail::surfaceLocalCoordinates;
   using cursor_detail::tabBarHitAt;
@@ -94,6 +98,57 @@ namespace umbriel {
     }
 
     if (!m_server->sessionLocked() && m_server->exclusiveKeyboardLayer() == nullptr) {
+      if (isPassthrough()
+          && !m_touchPillId
+          && !m_touchEmulatedId
+          && !pointerFocusPinned()
+          && m_server->seat()->wlr()->drag == nullptr
+          && !wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
+        m_server->syncDragPill();
+        if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
+          if (const auto edge = pill->hitTestEdge(lx, ly)) {
+            if (View* target = pill->targetView();
+                target != nullptr && !target->blocked() && layer == nullptr && view == target) {
+              const auto& pillCfg = config().appearance.dragPill;
+              m_server->focusView(target, FocusReason::PointerPress);
+              const double dx = lx - m_lastPillClick.x;
+              const double dy = ly - m_lastPillClick.y;
+              if (pillCfg.doubleClick
+                  && m_lastPillClick.view == target
+                  && event->time_msec - m_lastPillClick.timeMsec <= kDoubleClickMsec
+                  && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+                m_lastPillClick = {};
+                if (pillCfg.doubleClick->action == KeybindAction::ToggleMaximize) {
+                  const bool wasMaximized =
+                      target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+                  target->setMaximizedLikeClientRequest(!wasMaximized);
+                } else if (
+                    !target->blocked()
+                    && target->inputDelegate()->acceptsKeyboardFocus()
+                    && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+                ) {
+                  m_server->executeAction(*pillCfg.doubleClick);
+                }
+                return;
+              }
+              m_lastPillClick = {.timeMsec = event->time_msec, .x = lx, .y = ly, .view = target};
+              const bool maximized =
+                  target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+              if (!maximized) {
+                wlr_cursor_warp_closest(m_cursor, &event->touch->base, lx, ly);
+                if (beginMove(
+                        target, BTN_LEFT, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true}
+                    )) {
+                  pill->beginDrag(*edge);
+                  m_server->syncDragPill();
+                  m_touchPillId = event->touch_id;
+                }
+              }
+              return;
+            }
+          }
+        }
+      }
       // A tap on a tab bar selects that tab, as a left click does.
       if (const std::optional<TabHit> hit = tabBarHitAt(*m_server, lx, ly, surface, view, layer)) {
         if (hit->part != TabBarPart::Tab) {
@@ -143,6 +198,17 @@ namespace umbriel {
   void Cursor::handleTouchUp(void* data) {
     auto* event = static_cast<wlr_touch_up_event*>(data);
     m_server->notifyIdleActivity();
+    if (m_touchPillId && *m_touchPillId == event->touch_id) {
+      m_touchPillId.reset();
+      if (auto* grab = std::get_if<MoveGrab>(&m_grab)) {
+        if (grab->pending) {
+          resetMode();
+        } else {
+          finishMove();
+        }
+      }
+      return;
+    }
     if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
       releaseEmulatedTouch(event->time_msec);
       return;
@@ -162,6 +228,16 @@ namespace umbriel {
   void Cursor::handleTouchMotion(void* data) {
     auto* event = static_cast<wlr_touch_motion_event*>(data);
     m_server->notifyInputActivity();
+    if (m_touchPillId && *m_touchPillId == event->touch_id) {
+      double lx = 0;
+      double ly = 0;
+      wlr_cursor_absolute_to_layout_coords(m_cursor, &event->touch->base, event->x, event->y, &lx, &ly);
+      const double oldX = m_cursor->x;
+      const double oldY = m_cursor->y;
+      wlr_cursor_warp_closest(m_cursor, &event->touch->base, lx, ly);
+      processMotion(event->time_msec, oldX, oldY, false);
+      return;
+    }
     if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
       const double oldX = m_cursor->x;
       const double oldY = m_cursor->y;
@@ -201,6 +277,11 @@ namespace umbriel {
   void Cursor::handleTouchCancel(void* data) {
     auto* event = static_cast<wlr_touch_cancel_event*>(data);
     m_server->notifyIdleActivity();
+    if (m_touchPillId && *m_touchPillId == event->touch_id) {
+      m_touchPillId.reset();
+      resetMode();
+      return;
+    }
     if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
       releaseEmulatedTouch(event->time_msec);
       return;

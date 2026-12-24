@@ -30,6 +30,8 @@ struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
 struct wlr_scene_output;
+struct wlr_scene_output_state_options;
+struct wlr_scene_surface_scale;
 struct wlr_scene_optimized_blur;
 struct wlr_scene_tree;
 struct wlr_surface;
@@ -82,6 +84,7 @@ namespace umbriel {
     wlr_box layoutBox() const;
     wlr_box usableArea() const;
     WorkspaceGroup* workspaceGroup() const { return m_workspaceGroup.get(); }
+    void applyWorkspaceReveal(wlr_scene_output_state_options& options) const;
     // True from the moment any view starts entering fullscreen until its client
     // has committed the exit. Output-wide fullscreen policies such as HDR and
     // VRR must cover both transitions.
@@ -175,6 +178,16 @@ namespace umbriel {
     int configuredBitDepth() const;
     const std::string& bitDepthFallbackReason() const { return m_bitDepthFallbackReason; }
     bool configuredDirectScanoutEnabled() const;
+    // The configured render scale: the rule's render_scale, or the logical
+    // scale when it is unset. Reported by IPC and logs, which
+    // want the configured value rather than the hint's floor.
+    double clientRenderScale() const;
+    // The scale hint for `surface`: the configured render scale, or the logical
+    // scale for windows that skip the supersample (see View::supersampled),
+    // with the neutral 1.0 floor applied while render_scale is unset. Layer
+    // surfaces follow the output unless a `supersample` layer rule opts them
+    // out; other surfaces outside a window always follow it.
+    wlr_scene_surface_scale surfaceRenderScale(wlr_surface* surface) const;
     bool configuredTearingAllowed() const;
     // Whether a workspace step wraps around the ends of this output's inventory.
     bool configuredCyclicWorkspaces() const;

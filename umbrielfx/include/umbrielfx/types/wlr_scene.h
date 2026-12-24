@@ -139,6 +139,11 @@ struct wlr_scene_tree {
   struct wl_list children; // wlr_scene_node.link
 };
 
+struct wlr_scene_surface_scale {
+  double hint;
+  bool supersampled; // Explicit render scale above the logical output scale.
+};
+
 /** The root scene-graph node. */
 struct wlr_scene {
   struct wlr_scene_tree tree;
@@ -175,6 +180,12 @@ struct wlr_scene {
     int update_batch_depth;
     pixman_region32_t batch_update_region;
     pixman_region32_t batch_damage;
+    // May be NULL: the scale clients should render at for a surface presented
+    // on a given output (its render scale, which may depend on the surface).
+    struct wlr_scene_surface_scale (*preferred_scale_provider)(
+        struct wlr_output* output, struct wlr_surface* surface, void* data
+    );
+    void* preferred_scale_provider_data;
   } WLR_PRIVATE;
 };
 
@@ -212,12 +223,13 @@ struct wlr_scene_rect {
 struct wlr_scene_border {
   struct wlr_scene_node node;
   int width, height;
-  int inner_width, outer_width;
+  float inner_width, outer_width;
   float inner_color[4];
   float outer_color[4];
   struct clipped_region clipped_region;
   struct fx_corner_radii seam_corners;
   struct fx_corner_radii outer_corners;
+  bool continuous_sampling;
 };
 
 /** A scene-graph node displaying a shadow */
@@ -681,6 +693,24 @@ void wlr_scene_set_gamma_control_manager_v1(
 void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_manager_v1* manager);
 
 /**
+ * Overrides the preferred client scale derived when a surface's outputs
+ * change. `get` answers with the scale clients should render at for the given
+ * output; non-positive hints exclude that output from the derivation. A
+ * scene without a provider is a render-only mirror: it keeps output membership
+ * for frame pacing but publishes no scale hints to its surfaces' clients.
+ */
+void wlr_scene_set_preferred_scale_provider(
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    void* data
+);
+
+/** Re-send client scale hints, using fallback_output before a surface enters an output. */
+void wlr_scene_notify_surface_scale(
+    struct wlr_scene* scene, struct wlr_surface* surface, struct wlr_output* fallback_output
+);
+
+/**
  * Add a node displaying nothing but its children.
  */
 struct wlr_scene_tree* wlr_scene_tree_create(struct wlr_scene_tree* parent);
@@ -891,13 +921,16 @@ wlr_scene_border_create(struct wlr_scene_tree* parent, const float inner_color[4
  * Seam and outer radii describe the other two nested contours explicitly.
  */
 void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, int inner_width, int outer_width,
+    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
     struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
 );
 
 void wlr_scene_border_set_colors(
     struct wlr_scene_border* border, const float inner_color[4], const float outer_color[4]
 );
+
+/** Preserve continuous sub-pixel border geometry and coverage while presentation bounds animate. */
+void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled);
 
 /**
  * Add a node displaying a shadow to the scene-graph.
@@ -1090,6 +1123,14 @@ void wlr_scene_buffer_set_buffer_with_options(
     struct wlr_scene_buffer* scene_buffer, struct wlr_buffer* buffer,
     const struct wlr_scene_buffer_set_buffer_options* options
 );
+
+/**
+ * Marks a client buffer as safe for in-place shm damage even though another scene buffer keeps a lock on it, the way
+ * wlr_scene_surface marks its own lock, and returns the client buffer to undo the mark with. Returns NULL when
+ * `buffer` is not a client buffer, or is a single-pixel buffer whose color the scene caches.
+ */
+struct wlr_client_buffer* umbrielfx_scene_buffer_ignore_client_lock(struct wlr_buffer* buffer);
+void umbrielfx_scene_buffer_drop_ignored_client_lock(struct wlr_client_buffer* buffer);
 
 /**
  * Sets the buffer's opaque region. This is an optimization hint used to

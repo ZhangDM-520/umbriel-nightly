@@ -180,6 +180,8 @@ namespace umbriel {
     Output* currentOutput() const;
     // Effective optional window-rule override used by tearing diagnostics.
     std::optional<bool> tearingRuleOverride();
+    // A window rule takes precedence over the output's fullscreen policy and content-type exemptions.
+    bool supersampled(bool supersampleFullscreen);
     bool confinePointer();
     double touchpadScrollFactor();
     bool allowsShortcutsInhibit();
@@ -253,7 +255,10 @@ namespace umbriel {
     // Border widths and corner_radius after this window's rule overrides; overview cards draw with the same ones.
     void setXdgDecorationPreference(std::optional<bool> serverSide);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
+    // External space reserved above client content. Overlay bars reserve none.
     int titleBarHeight() const;
+    int titleBarVisualHeight() const;
+    bool titleBarIsOverlay() const { return m_titleBarIsOverlay; }
     // The title bar, or the attached chrome, that shares this window's frame.
     ChromeFrame chromeFrame() const;
     void syncSsdFrame();
@@ -262,11 +267,16 @@ namespace umbriel {
     int decorationBorderWidth() const { return m_decoration.borderWidth(); }
     int decorationOuterBorderWidth() const { return m_decoration.outerBorderWidth(); }
     int decorationCornerRadius() const { return m_decoration.cornerRadius(); }
+    std::uint32_t decorationAttachedEdges() const { return m_decoration.attachedEdges(); }
     // Padding of this window's border preset, 0 without one.
     int borderEffectPadding() const { return m_effects.borderPadding(); }
     bool borderUnfocused();
     // Opacity multiplier the overview applies to windows it leaves on screen (pinned ones) while it opens and closes.
     void setOverviewOpacity(float opacity);
+    // Runtime opacity override actions (window-set-opacity / window-modify-opacity).
+    void setOpacityOverride(double opacity);
+    void modifyOpacityOverride(double delta);
+    void clearOpacityOverride();
     wlr_scene_tree* homeTree() const;
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
@@ -381,11 +391,15 @@ namespace umbriel {
     // Per-frame presentation of a layout-assigned tiled slot. Remembers the unscaled logical box underneath an
     // opening popin or zoom.
     void presentTiledBox(const wlr_box& box);
-    void presentTiledBox(const wlr_fbox& box);
+    void presentTiledBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Present `box` carrying whatever opening inset is running: position the node, adopt the presented size, refresh
     // the derived chrome. Width and height are clamped to at least 1.
     void presentBox(const wlr_box& box);
-    void presentBox(const wlr_fbox& box);
+    void presentBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Keep a fresh tiled opener invisible from map until the admitting arrange places it. Resuming starts a fresh
     // windows_in at that slot.
     void deferTiledOpening();
@@ -479,7 +493,7 @@ namespace umbriel {
     // region placement does. False when the window cannot hold a placement.
     bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin = std::nullopt);
     void clearRegion(bool animate = true);
-    void clearRegionState();
+    void clearRegionState(bool keepResizeGrab = false);
     void refitFloatingRegion();
     // The usable area an opening window is sized against: the target output's,
     // then its full layout box, then whatever sits under the cursor. A hotplug
@@ -517,6 +531,9 @@ namespace umbriel {
     void cancelPositionAnimation();
     void snapPosition(int x, int y);
     void animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve);
+    // Fade a window in as it leaves a scratchpad for its workspace: the second half of the fade that removed it. Bound
+    // to the scratchpad event even though its pad membership is already gone.
+    void beginScratchpadRestoreFade(int durationMs, const AnimationCurve& curve);
     const ViewPresentation& presentation() const { return m_presentation; }
     // Size/position to the full output and drop tile clips (exclusive zones do not apply).
     void applyFullscreenLayout(bool animate = false);
@@ -598,7 +615,9 @@ namespace umbriel {
     bool canUseRegionGeometry() const;
 
     // Move the frame, and a lent shadow with it.
-    void setScenePosition(double x, double y);
+    void setScenePosition(
+        double x, double y, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     void syncFractionalPresentation();
     // Shared by both constructors once the role pointer is set.
     void initCommon();
@@ -644,6 +663,8 @@ namespace umbriel {
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandFrameExtentsChanged(wl_listener* listener, void* data);
+    void handleXwaylandFrameExtentsChanged();
     static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
@@ -730,6 +751,7 @@ namespace umbriel {
     void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
+    void setAttachedEdges(std::uint32_t edges);
     ClientSize chromeContentSize() const;
     // Lay the chrome attachment out around content of that size, which is remembered for later relayouts.
     void layoutChromeAttachment(int contentWidth, int contentHeight);
@@ -758,13 +780,19 @@ namespace umbriel {
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
     // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
+    // Content-only variant honoring content_opacity when set, otherwise falling back to opacity.
+    float effectiveContentOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
     // opaque_fullscreen, rule opacity below 1, client alpha below 1, or an opaque region short of the window geometry
     // lets the desktop show through instead.
     bool fullscreenOpaque() const;
     // The lifecycle fade runs through a whole-window shader, so buffers and borders stay opaque under it.
     bool fadeComposited() const;
+    // The event the fade binds and eases with: the pad's while the view belongs to one, the lifecycle's otherwise, or
+    // the one a scratchpad restore set for the fade it is running.
+    AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
+    void applyOpacityTarget(double target, double contentTarget);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
@@ -830,7 +858,9 @@ namespace umbriel {
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
     // chrome derived from it.
     void placePresentedBox(const wlr_box& box);
-    void placePresentedBox(const wlr_fbox& box);
+    void placePresentedBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Last fractional tiled box before the opening inset. A retarget starts here
     // while windows_in can retain its independent lifecycle effect.
     std::optional<wlr_fbox> tiledMotionPresentationBox() const;
@@ -870,6 +900,7 @@ namespace umbriel {
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
     // drawn); the drag then makes none of the calls below.
     [[nodiscard]] bool beginDragPhysics(double localX, double localY);
+    void beginResizePhysics(uint32_t edges);
     // The grabbed point moved within the frame (a retarget resized the window under the pointer).
     void setDragPhysicsGrab(double localX, double localY);
     void moveDragPhysics(double dx, double dy);
@@ -887,12 +918,23 @@ namespace umbriel {
     void flushReleaseRehome();
     // True while another view rests under the drag tree.
     bool dragTreeOccupied() const;
+    void endResizePhysics();
+    DragPhysics::Tuning dragTuning() const;
+    bool dragPhysicsEnabled() const;
+    void resetDragPhysics();
+    void wakeDragPhysics(bool wasActive);
+    void cancelResizeGrab();
+    void clearPointerResizeSettling();
     // Refits the sheet to the content tree's drawn bounds when they changed, or when the grab moved.
     void fitDragPhysics(bool grabMoved);
+    // Refits an active resize sheet and feeds the committed size change since the previous step.
+    void stepResizePhysics();
     struct DragFit {
       wlr_box bounds;
       std::array<float, 2> grab;
     };
+    // The content tree's drawn bounds; empty when the tree draws nothing.
+    std::optional<wlr_box> dragPhysicsBounds() const;
     // The content tree's drawn bounds and the grab as fractions of them; empty when the tree draws nothing.
     std::optional<DragFit> dragPhysicsFit() const;
     // The drag slot's expand: the sheet's displacement bound plus a filtering margin.
@@ -912,6 +954,9 @@ namespace umbriel {
     // popups included). Scale-aware clients size and map pointer coordinates by this, so it must follow the view across
     // outputs and track scale changes.
     void notifyOutputScale();
+    // Re-send only the scale hints, after something supersampled() reads changed (fullscreen, content type, rules).
+    // The notifies dedup, so an unchanged answer costs nothing.
+    void refreshScaleHints();
     // Keep floats visually at the last requested size while client geometry lags.
     void syncFloatingSurfaceClip();
     void beginFloatingResize(uint32_t edges);
@@ -934,7 +979,8 @@ namespace umbriel {
     );
     void placeInUsableArea(
         const std::optional<WindowPosition>& position = std::nullopt,
-        std::optional<std::array<int, 2>> placementSize = std::nullopt
+        std::optional<std::array<int, 2>> placementSize = std::nullopt,
+        std::optional<NewFloatingPlacement> policy = std::nullopt
     );
     // The output box a fullscreen window covers: its workspace's output, else the one under it.
     wlr_box fullscreenArea() const;
@@ -1156,12 +1202,15 @@ namespace umbriel {
     std::optional<bool> m_xdgDecorationPreference;
     std::optional<bool> m_legacyDecorationPreference;
     std::optional<TitleBarMode> m_titleBarMode;
+    bool m_titleBarIsOverlay = false;
     bool wantsTitleBar(TitleBarMode mode) const;
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
     Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
     Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
+    // A window rule's title_bar_color_source, which replaces [appearance.title_bar] color_source.
+    std::optional<TitleBarColorSource> m_titleBarColorSource;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
     void syncTitleBarStyle();
@@ -1191,6 +1240,11 @@ namespace umbriel {
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
+    // Non-zero while an interactive floating resize feeds committed size steps to the sheet.
+    DragPhysics::ResizeAxes m_dragResizeAxes{};
+    enum class DragPhysicsMode : uint8_t { None, Drag, Resize };
+    // Originating mode of the current sheet; held until the sheet settles or resets.
+    DragPhysicsMode m_dragPhysicsMode = DragPhysicsMode::None;
     bool m_dragSlotBound = false;            // the content tree carries the drag slot
     bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
     bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
@@ -1239,6 +1293,8 @@ namespace umbriel {
     std::string m_launchScratchpad;
     bool m_launchFloating = false;
     std::optional<std::string> m_launchToken;
+    std::string m_inheritedActivationToken;
+    uint64_t m_startupSuccessorId = 0;
     std::string m_launchWorkspaceId;
     wl_event_source* m_launchPlacementTimer = nullptr;
     // The raw pre-map set_parent request. wlroots discards an unmapped target,
@@ -1323,6 +1379,8 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // True while a scratchpad restore fade runs, so the fade keeps the scratchpad event after membership is cleared.
+    bool m_scratchpadRestoreFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
@@ -1335,12 +1393,15 @@ namespace umbriel {
     bool m_initialTitleRulesSettled = false;
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
+    AnimatedValue m_contentRuleOpacity{1.0};
+    std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
     std::optional<int64_t> m_lastBackgroundTickMsec;
     bool m_clientBlurRequested = false;
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
+    std::optional<bool> m_appliedSupersampleRule;
     float m_dragOpacity = 1.0F;
     bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
@@ -1382,6 +1443,7 @@ namespace umbriel {
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xFrameExtentsChanged{};
     wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);

@@ -12,14 +12,18 @@
 #include "output/output.h"
 #include "output/output_zoom.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "scene/ssd_frame.h"
+#include "server/activation.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/drop_target.h"
+#include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include "wlr.h"
 // clang-format on
 #include "workspace/workspace.h"
@@ -251,7 +255,13 @@ namespace umbriel {
   }
 
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
-  void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
+  void Cursor::resetWheelAccumulation() {
+    m_wheelAccum[0] = m_wheelAccum[1] = 0;
+    m_dragPillWheelAccum = 0.0;
+    m_dragPillWheelView = nullptr;
+    m_titleBarWheelAccum = 0.0;
+    m_titleBarWheelView = nullptr;
+  }
 
   void Cursor::handleDataDragStarted() {
     m_server->notePointerHover(nullptr);
@@ -264,6 +274,7 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
+    refreshInteractiveCursor();
     if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
       return;
     }
@@ -568,17 +579,19 @@ namespace umbriel {
       return targets;
     }
 
-    // A held card aims at the row under the drag pointer (its drop target, the same row the finger-pan path
-    // resolves through navigationWorkspace()), so the strip it must reveal is that workspace's, not the active
-    // one's. A card over an insertion gap has no row to slide. Data drags and tiled moves keep the active
-    // workspace. The shared edge ramp runs on the target workspace's real usable-area edges.
-    Workspace* workspace = cardDrag ? overview->dragTargetWorkspace() : active;
+    Workspace* workspace = cardDrag ? overview->dragScrollWorkspace(*output) : active;
 
-    const wlr_box area = workspace != nullptr ? workspace->usableArea() : active->usableArea();
-    // The shared edge ramp: signed screen px/s from the pointer's depth into the trigger zone at either end of
-    // the usable area along `verticalAxis`.
+    wlr_box area{};
+    if (cardDrag) {
+      wlr_output_layout_get_box(m_server->outputLayout(), wlrOutput, &area);
+    } else {
+      area = active->usableArea();
+    }
     const auto edgeSpeed = [&](bool verticalAxis, double* speed) {
       *speed = 0;
+      if (cardDrag && !DragNavigation::canAdvanceEdge(overview->dragAxisOwner(verticalAxis), 0, 0)) {
+        return false;
+      }
       const double origin = verticalAxis ? area.y : area.x;
       const double extent = verticalAxis ? area.height : area.width;
       if (extent <= 0) {
@@ -586,7 +599,9 @@ namespace umbriel {
       }
       const double trigger = std::min(static_cast<double>(edge.triggerZone), extent / 2.0);
       const double position = verticalAxis ? m_cursor->y : m_cursor->x;
-      if (position < origin + trigger) {
+      if (cardDrag) {
+        *speed = DragNavigation::edgeVelocity(position, origin, extent, trigger, edge.maxSpeed);
+      } else if (position < origin + trigger) {
         *speed = -edge.maxSpeed * std::clamp((origin + trigger - position) / trigger, 0.0, 1.0);
       } else if (position > origin + extent - trigger) {
         *speed = edge.maxSpeed * std::clamp((position - (origin + extent - trigger)) / trigger, 0.0, 1.0);
@@ -609,8 +624,6 @@ namespace umbriel {
       }
     }
 
-    // The workspace-axis twin (overview card drags only): the filmstrip slides under the same edge mechanic so a
-    // held card can ride the rows to a far workspace like it rides the columns to a far column.
     if (cardDrag) {
       const bool verticalAxis = group->workspaceAxis() == WorkspaceAxis::Vertical;
       double speed = 0;
@@ -629,23 +642,21 @@ namespace umbriel {
       cancelDataDragEdgeScroll();
       return;
     }
-    const auto direction = [](double speed) { return (speed > 0) - (speed < 0); };
-    // A sink appearing or an active sink changing direction starts a fresh scroll (delay and all); a sink
-    // vanishing (its dimension hit the end) drops out of the set without disturbing the other sink's timeline.
-    const bool restart = (targets.workspace != nullptr
-                          && (targets.workspace != m_dataDragEdgeScrollWorkspace
-                              || direction(targets.workspaceSpeed) != direction(m_dataDragEdgeScrollSpeed)))
-        || (targets.filmstrip != nullptr
-            && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-                || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    if (restart || m_dataDragEdgeScrollWorkspace != targets.workspace) {
+    const uint32_t now = monotonicMsec();
+    if (targets.workspace != m_dataDragEdgeScrollWorkspace
+        || std::signbit(targets.workspaceSpeed) != std::signbit(m_dataDragEdgeScrollSpeed)) {
       settleDataDragEdgeScrollStrip();
-      m_dataDragEdgeScrollWorkspace = targets.workspace;
+      m_stripClock = {.since = now};
     }
+    if (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
+        || std::signbit(targets.filmstripSpeed) != std::signbit(m_dataDragEdgeScrollFilmstripSpeed)) {
+      m_rowClock = {.since = now};
+    }
+    m_dataDragEdgeScrollWorkspace = targets.workspace;
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-    if (!restart) {
+    if (m_edgeTimerArmed) {
       return;
     }
     if (m_dataDragEdgeScrollTimer == nullptr) {
@@ -655,13 +666,10 @@ namespace umbriel {
         return;
       }
     }
-    m_dataDragEdgeScrollLastMsec = 0;
-    m_dataDragEdgeScrollPending = true;
-    if (edge.delayMs > 0) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, edge.delayMs);
-    } else {
-      handleDataDragEdgeScrollTimer();
-    }
+    m_edgeTimerArmed = true;
+    wl_event_source_timer_update(
+        m_dataDragEdgeScrollTimer, edge.delayMs > 0 ? edge.delayMs : kDataDragEdgeScrollTickMs
+    );
   }
 
   void Cursor::cancelDataDragEdgeScroll() {
@@ -672,8 +680,7 @@ namespace umbriel {
     m_dataDragEdgeScrollFilmstrip = nullptr;
     m_dataDragEdgeScrollSpeed = 0;
     m_dataDragEdgeScrollFilmstripSpeed = 0;
-    m_dataDragEdgeScrollLastMsec = 0;
-    m_dataDragEdgeScrollPending = false;
+    m_edgeTimerArmed = false;
   }
 
   void Cursor::settleDataDragEdgeScrollStrip() {
@@ -696,86 +703,61 @@ namespace umbriel {
     return static_cast<Cursor*>(data)->handleDataDragEdgeScrollTimer();
   }
 
+  uint32_t Cursor::EdgeClock::advance(uint32_t now, uint32_t delay) {
+    const auto owner = moving ? DragScrollOwner::Edge : DragScrollOwner::Idle;
+    const uint32_t age = now - since;
+    if (!DragNavigation::canAdvanceEdge(owner, age, delay)) {
+      return 0;
+    }
+    const uint32_t elapsed = moving ? age : age - delay;
+    moving = true;
+    since = now;
+    return std::min(elapsed, kDataDragEdgeScrollMaxElapsedMs);
+  }
+
   int Cursor::handleDataDragEdgeScrollTimer() {
-    const EdgeScrollTargets targets = edgeScrollTargets();
-    if (targets.workspace == nullptr && targets.filmstrip == nullptr) {
-      cancelDataDragEdgeScroll();
+    updateDataDragEdgeScroll();
+    if (!m_edgeTimerArmed) {
       return 0;
     }
-    const auto direction = [](double speed) { return (speed > 0) - (speed < 0); };
-    const bool restart = (targets.workspace != nullptr
-                          && (targets.workspace != m_dataDragEdgeScrollWorkspace
-                              || direction(targets.workspaceSpeed) != direction(m_dataDragEdgeScrollSpeed)))
-        || (targets.filmstrip != nullptr
-            && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-                || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    if (restart) {
-      updateDataDragEdgeScroll();
-      return 0;
-    }
-    if (m_dataDragEdgeScrollWorkspace != targets.workspace) {
-      settleDataDragEdgeScrollStrip();
-    }
-    m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
-    m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
-    m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-
     const uint32_t now = monotonicMsec();
-    if (m_dataDragEdgeScrollPending) {
-      m_dataDragEdgeScrollPending = false;
-      m_dataDragEdgeScrollLastMsec = now;
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-      return 0;
-    }
-
-    const uint32_t elapsed = std::min(now - m_dataDragEdgeScrollLastMsec, kDataDragEdgeScrollMaxElapsedMs);
-    m_dataDragEdgeScrollLastMsec = now;
-    if (elapsed == 0) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-      return 0;
-    }
-
-    bool moved = false;
+    const auto delay = static_cast<uint32_t>(config().input.dragEdgeScroll.delayMs);
     if (m_dataDragEdgeScrollWorkspace != nullptr) {
-      ScrollingLayout* scrolling = m_dataDragEdgeScrollWorkspace->scrollingLayout();
-      const auto maximum = scrolling != nullptr
-          ? static_cast<double>(scrolling->maxScroll(m_dataDragEdgeScrollWorkspace->scrollViewportExtent()))
-          : 0.0;
-      const double oldScroll = scrolling != nullptr ? scrolling->scroll() : 0.0;
-      const double nextScroll = scrolling != nullptr
-          ? std::clamp(oldScroll + m_dataDragEdgeScrollSpeed * static_cast<double>(elapsed) / 1000.0, 0.0, maximum)
-          : oldScroll;
-      if (nextScroll == oldScroll) {
-        // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-        settleDataDragEdgeScrollStrip();
-        m_dataDragEdgeScrollSpeed = 0;
-      } else {
-        scrolling->setInteractiveScroll(nextScroll);
-        m_dataDragEdgeScrollWorkspace->markArrange(false);
-        // The strip moved under a stationary pointer: a live card drag must drop where it visibly sits now.
-        if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
-          overview->refreshDragTarget();
+      const uint32_t elapsed = m_stripClock.advance(now, delay);
+      if (elapsed > 0) {
+        ScrollingLayout* scrolling = m_dataDragEdgeScrollWorkspace->scrollingLayout();
+        const auto maximum = scrolling != nullptr
+            ? static_cast<double>(scrolling->maxScroll(m_dataDragEdgeScrollWorkspace->scrollViewportExtent()))
+            : 0.0;
+        const double oldScroll = scrolling != nullptr ? scrolling->scroll() : 0.0;
+        const double nextScroll = scrolling != nullptr
+            ? std::clamp(oldScroll + m_dataDragEdgeScrollSpeed * static_cast<double>(elapsed) / 1000.0, 0.0, maximum)
+            : oldScroll;
+        if (nextScroll == oldScroll) {
+          // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
+          settleDataDragEdgeScrollStrip();
+          m_dataDragEdgeScrollSpeed = 0;
+        } else {
+          if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
+            overview->panDragStrip(*m_dataDragEdgeScrollWorkspace, nextScroll, true);
+          } else {
+            scrolling->setInteractiveScroll(nextScroll);
+            m_dataDragEdgeScrollWorkspace->markArrange(false);
+          }
         }
-        moved = true;
       }
     }
     if (m_dataDragEdgeScrollFilmstrip != nullptr) {
-      Overview* overview = m_server->overview();
-      if (overview != nullptr
-          && overview->advanceFilmstripEdgeScroll(
-              *m_dataDragEdgeScrollFilmstrip, m_dataDragEdgeScrollFilmstripSpeed, elapsed
-          )) {
-        moved = true;
-      } else {
-        m_dataDragEdgeScrollFilmstrip = nullptr;
-        m_dataDragEdgeScrollFilmstripSpeed = 0;
+      const uint32_t elapsed = m_rowClock.advance(now, delay);
+      if (elapsed > 0) {
+        m_server->overview()->advanceFilmstripEdgeScroll(
+            *m_dataDragEdgeScrollFilmstrip, m_dataDragEdgeScrollFilmstripSpeed, elapsed
+        );
       }
     }
-    if (!moved) {
-      cancelDataDragEdgeScroll();
-      return 0;
+    if (m_edgeTimerArmed) {
+      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
     }
-    wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
     return 0;
   }
 
@@ -879,15 +861,28 @@ namespace umbriel {
     }
     const auto* tiledResize = std::get_if<TiledResizeGrab>(&m_grab);
     Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
-    const bool restoreResizePresentation = std::holds_alternative<FloatingResizeGrab>(m_grab);
-    if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
-      view->finishFloatingResize();
+    const auto* floatingResize = std::get_if<FloatingResizeGrab>(&m_grab);
+    const bool restoreResizePresentation = floatingResize != nullptr;
+    if (floatingResize != nullptr && floatingResize->view != nullptr) {
+      floatingResize->view->finishFloatingResize();
+      floatingResize->view->endResizePhysics();
     }
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
     m_grabButton = 0;
+    m_touchPillId.reset();
+    if (DragPill* pill = m_server->dragPillOrNull()) {
+      pill->clearDrag();
+      // Re-sync so non-dragged slots fade back in even after a sub-threshold click-release.
+      m_server->syncDragPill();
+    }
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
+      // A pad action that ran during the drag skipped this window because the pointer carried it. The pad applies its
+      // own presentation again now that the pointer has let go, whichever way the action went.
+      if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+        scratchpad->refreshPresentation(*view);
+      }
       // A drag abandoned outside its drop path (session lock mid-drag, the
       // toplevel-drag detach endings) never runs finishFloatMove. Settle here
       // exactly like a drop: nothing else re-clamps where the drag parked the
@@ -1035,6 +1030,12 @@ namespace umbriel {
     noteActivity();
     m_server->notifyInputActivity();
 
+    if (m_server->selectingRegion()) {
+      wlr_cursor_move(m_cursor, &event->pointer->base, event->delta_x, event->delta_y);
+      setCompositorCursor(m_server->regionMotion());
+      return;
+    }
+
     // Ahead of relative-pointer broadcasts, pointer constraints, and output clamping, so a barrier crossing sees the
     // unclipped motion and its overshoot.
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
@@ -1076,10 +1077,20 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_motion_absolute_event*>(data);
     noteActivity();
     m_server->notifyInputActivity();
-    const bool locked = refreshPointerLock();
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
+    if (m_server->selectingRegion()) {
+      if (m_lockedMotion.selectionOrigin) {
+        // Resume relative input from the device's last sample, without replaying the selection drag.
+        m_lockedMotion.positions[&event->pointer->base] = {lx, ly};
+        m_lockedMotion.hintBeforeRelative.reset();
+      }
+      wlr_cursor_warp_closest(m_cursor, &event->pointer->base, lx, ly);
+      setCompositorCursor(m_server->regionMotion());
+      return;
+    }
+    const bool locked = refreshPointerLock();
 
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       if (m_server->physicalInputDevice(&event->pointer->base)) {
@@ -1134,8 +1145,6 @@ namespace umbriel {
     const auto* overview = m_server->overview();
     return isPassthrough()
         && m_ssdButtonPress.view == nullptr
-        && m_activeConstraint == nullptr
-        && !m_server->gestures()->movingContent()
         && seat->pointer_state.button_count == 0
         && seat->drag == nullptr
         && wl_list_empty(&seat->touch_state.touch_points)
@@ -1143,12 +1152,14 @@ namespace umbriel {
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && (overview == nullptr || !overview->hasInputGrab());
+        && (overview == nullptr || !overview->hasPointerGrab());
   }
 
   bool Cursor::canCaptureInput() const {
     // Keep input local for the entire overview, including idle periods between interactions.
     return readyForCapture()
+        && m_activeConstraint == nullptr
+        && !m_server->gestures()->movingContent()
         && (m_server->overview() == nullptr || !m_server->overview()->active())
         && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
   }
@@ -1162,13 +1173,30 @@ namespace umbriel {
         && ((!wlr_seat_pointer_has_grab(seat) && !wlr_seat_keyboard_has_grab(seat)) || m_server->hasPopupGrab());
   }
 
+  void Cursor::beginSelection() {
+    // The frozen frame is already captured. Settle the interrupted swipe before it loses its end event.
+    m_server->gestures()->settleActive();
+    if (auto* overview = m_server->overview()) {
+      overview->cancelNavigation();
+    }
+    cancelHotCorner();
+    if (m_activeConstraint != nullptr) {
+      // Keep client focus and even one-shot locks intact while the selector borrows the cursor.
+      m_lockedMotion.selectionOrigin = PointerPosition{m_cursor->x, m_cursor->y};
+    } else {
+      clearPointerFocus();
+    }
+    updateRegionCursor();
+  }
+
   void Cursor::updateRegionCursor() {
     if (m_server->selectingRegion()) {
-      cancelHotCorner();
-      clearPointerFocus();
       noteActivity();
       setCompositorCursor(m_server->regionMotion());
     } else {
+      if (const auto origin = std::exchange(m_lockedMotion.selectionOrigin, std::nullopt)) {
+        wlr_cursor_warp_closest(m_cursor, nullptr, origin->x, origin->y);
+      }
       setCompositorCursor(nullptr);
       refreshPointerFocus();
     }
@@ -1215,6 +1243,11 @@ namespace umbriel {
 
     // Determine this event's signed wheel direction from delta and orientation.
     const bool isVertical = event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL;
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && event->source == WL_POINTER_AXIS_SOURCE_FINGER
+        && overview->consumeDragTail(event->pointer, isVertical, event->delta == 0)) {
+      return;
+    }
     const double rawDelta = event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) : event->delta;
     WheelDirection eventDir;
     if (isVertical) {
@@ -1254,6 +1287,10 @@ namespace umbriel {
         const int axis = overviewVertical ? 0 : 1;
         const double factor =
             overviewVertical ? config().overview.scrollFactorVertical : config().overview.scrollFactorHorizontal;
+        m_dragPillWheelAccum = 0.0;
+        m_dragPillWheelView = nullptr;
+        m_titleBarWheelAccum = 0.0;
+        m_titleBarWheelView = nullptr;
         m_wheelAccum[axis] +=
             (event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0)
             * factor;
@@ -1287,8 +1324,26 @@ namespace umbriel {
     const int orientation = isVertical ? 0 : 1;
     // An unmodified wheel over a tab bar steps through its tabs.
     if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
+      m_dragPillWheelAccum = 0.0;
+      m_dragPillWheelView = nullptr;
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = nullptr;
       return;
     }
+    if (!armed && effective == 0 && isVertical && scrollDragPill(event, eventDir == WheelDirection::Up)) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = nullptr;
+      return;
+    }
+    if (!armed && effective == 0 && isVertical && scrollTitleBar(event, eventDir == WheelDirection::Up)) {
+      m_dragPillWheelAccum = 0.0;
+      m_dragPillWheelView = nullptr;
+      return;
+    }
+    m_dragPillWheelAccum = 0.0;
+    m_dragPillWheelView = nullptr;
+    m_titleBarWheelAccum = 0.0;
+    m_titleBarWheelView = nullptr;
     if (!armed) {
       m_wheelAccum[orientation] = 0;
       wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
@@ -1343,6 +1398,150 @@ namespace umbriel {
       accumulated -= direction;
       if (View* target = workspace->tabs().stepFrom(hit->tab, direction)) {
         m_server->focusView(target, FocusReason::PointerPress);
+      }
+    }
+    return true;
+  }
+
+  bool Cursor::scrollDragPill(const wlr_pointer_axis_event* event, bool up) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if ((event->delta == 0 && event->delta_discrete == 0)
+        || !isPassthrough()
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || pointerFocusPinned()
+        || seat->drag != nullptr
+        || wlr_seat_pointer_has_grab(seat)) {
+      return false;
+    }
+    const auto& pillCfg = config().appearance.dragPill;
+    const auto& action = up ? pillCfg.scrollUp : pillCfg.scrollDown;
+    if (!action) {
+      return false;
+    }
+    // Sync before hit-testing so wheel events between frames cannot hit stale geometry or a destroyed `View*`.
+    m_server->syncDragPill();
+    DragPill* pill = m_server->dragPillOrNull();
+    if (pill == nullptr || !pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()) {
+      return false;
+    }
+    View* target = pill->targetView();
+    if (!isDragPillUncoveredAt(m_cursor->x, m_cursor->y, target)) {
+      return false;
+    }
+    if (m_dragPillWheelView != target) {
+      m_dragPillWheelAccum = 0.0;
+      m_dragPillWheelView = target;
+    }
+    const Keybind bind = *action;
+    const double step =
+        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+    double& accumulated = m_dragPillWheelAccum;
+    if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+      accumulated = 0.0;
+    }
+    accumulated += step;
+    const int notches = static_cast<int>(std::abs(accumulated));
+    if (notches > 0) {
+      accumulated -= std::copysign(static_cast<double>(notches), accumulated);
+      for (int i = 0; i < notches; ++i) {
+        if (i > 0) {
+          if (!isPassthrough()
+              || m_server->sessionLocked()
+              || m_server->exclusiveKeyboardLayer() != nullptr
+              || (m_server->overview() != nullptr && m_server->overview()->active())
+              || pointerFocusPinned()
+              || seat->drag != nullptr
+              || wlr_seat_pointer_has_grab(seat)) {
+            break;
+          }
+          m_server->syncDragPill();
+          DragPill* currentPill = m_server->dragPillOrNull();
+          if (currentPill == nullptr
+              || currentPill->targetView() != target
+              || !currentPill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+              || !isDragPillUncoveredAt(m_cursor->x, m_cursor->y, target)) {
+            break;
+          }
+        }
+        if (target->blocked()
+            || !target->inputDelegate()->acceptsKeyboardFocus()
+            || seat->keyboard_state.focused_surface != target->inputDelegate()->rootSurface()) {
+          break;
+        }
+        m_server->executeAction(bind);
+      }
+    }
+    return true;
+  }
+
+  bool Cursor::scrollTitleBar(const wlr_pointer_axis_event* event, bool up) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if ((event->delta == 0 && event->delta_discrete == 0)
+        || !isPassthrough()
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || pointerFocusPinned()
+        || seat->drag != nullptr
+        || wlr_seat_pointer_has_grab(seat)) {
+      return false;
+    }
+    const auto& titleBar = config().appearance.titleBar;
+    const auto& action = up ? titleBar.actions.scrollUp : titleBar.actions.scrollDown;
+    if (!action) {
+      return false;
+    }
+    const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+    if (!hit || hit->part != SsdFramePart::TitleBar || hit->view->blocked()) {
+      return false;
+    }
+    View* target = hit->view;
+    if (m_titleBarWheelView != target) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = target;
+    }
+    const Keybind bind = *action;
+    const double step =
+        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+    double& accumulated = m_titleBarWheelAccum;
+    if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+      accumulated = 0.0;
+    }
+    accumulated += step;
+    const int notches = static_cast<int>(std::abs(accumulated));
+    if (notches > 0) {
+      accumulated -= std::copysign(static_cast<double>(notches), accumulated);
+      if (!target->inputDelegate()->acceptsKeyboardFocus()) {
+        return true;
+      }
+      m_server->focusView(target, FocusReason::PointerPress);
+      if (seat->keyboard_state.focused_surface != target->inputDelegate()->rootSurface()) {
+        return true;
+      }
+      for (int i = 0; i < notches; ++i) {
+        if (i > 0) {
+          if (!isPassthrough()
+              || m_server->sessionLocked()
+              || m_server->exclusiveKeyboardLayer() != nullptr
+              || (m_server->overview() != nullptr && m_server->overview()->active())
+              || pointerFocusPinned()
+              || seat->drag != nullptr
+              || wlr_seat_pointer_has_grab(seat)) {
+            break;
+          }
+          const auto current = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+          if (!current
+              || current->view != target
+              || current->part != SsdFramePart::TitleBar
+              || target->blocked()
+              || !target->inputDelegate()->acceptsKeyboardFocus()
+              || seat->keyboard_state.focused_surface != target->inputDelegate()->rootSurface()) {
+            break;
+          }
+        }
+        m_server->executeAction(bind);
       }
     }
     return true;
@@ -1518,6 +1717,11 @@ namespace umbriel {
       hit = m_server->sceneHitAt(m_cursor->x, m_cursor->y);
     }
 
+    if (DragPill* pill = m_server->dragPillOrNull()) {
+      const bool uncovered = pill->hitTestEdge(m_cursor->x, m_cursor->y).has_value()
+          && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, pill->targetView());
+      pill->updateHover(m_cursor->x, m_cursor->y, uncovered);
+    }
     const auto frameHit = m_server->ssdFrameAt(hit);
     View* frameView = frameHit ? frameHit->view : nullptr;
     if (m_ssdHoverView != frameView && m_ssdHoverView != nullptr && m_ssdHoverView->ssdFrame() != nullptr) {
@@ -1703,6 +1907,7 @@ namespace umbriel {
     // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
     wlr_seat* seat = m_server->seat()->wlr();
     if (!isPassthrough()
+        || m_server->selectingRegion()
         || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
@@ -1727,6 +1932,7 @@ namespace umbriel {
     wlr_seat* seat = m_server->seat()->wlr();
     const InputCapture* capture = m_server->inputCapture();
     if (!isPassthrough()
+        || m_server->selectingRegion()
         || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
@@ -1769,7 +1975,6 @@ namespace umbriel {
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
     if (m_server->selectingRegion()) {
-      clearPointerFocus();
       return;
     }
     // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
@@ -1835,6 +2040,9 @@ namespace umbriel {
   }
 
   void Cursor::refreshPointerContents(const Output* output) {
+    if (m_server->selectingRegion()) {
+      return;
+    }
     // A pending scene refocus checks for itself whether the content under the pointer has settled.
     scheduleSceneRefocus();
     wlr_seat* seat = m_server->seat()->wlr();
@@ -1928,6 +2136,9 @@ namespace umbriel {
       setCompositorCursor(nullptr);
       return;
     }
+    if (m_server->selectingRegion()) {
+      return;
+    }
     // The overview owns the cursor ahead of desktop resize and hover hints (pinned by overview/card_close_button).
     if (const Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       setCompositorCursor(overview->desiredCursor());
@@ -1954,7 +2165,7 @@ namespace umbriel {
       return;
     }
 
-    // Mod hover only hints resize near an edge; a move shows its cursor once the drag starts.
+    // Mod hover hints the edges Mod+Right-click will resize; a move shows its cursor once the drag starts.
     const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
     if (modHeld && under != nullptr && under->mapped()) {
       const uint32_t edges = hoverResizeEdges(under);
@@ -1987,10 +2198,17 @@ namespace umbriel {
         return;
       }
     }
+    if (config().input.cursor.feedbackOnLaunch && m_server->activation().hasPendingLaunch()) {
+      setCompositorCursor("wait");
+      return;
+    }
     setCompositorCursor(nullptr);
   }
 
   void Cursor::refreshInteractiveCursor() {
+    if (m_server->selectingRegion()) {
+      return;
+    }
     if (!isPassthrough()) {
       updateInteractiveCursor(grabbedView());
       return;

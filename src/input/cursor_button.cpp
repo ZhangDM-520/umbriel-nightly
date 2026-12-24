@@ -9,6 +9,7 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -358,6 +359,18 @@ namespace umbriel {
     resetMode();
   }
 
+  bool Cursor::isDragPillUncoveredAt(double x, double y, const View* target) const {
+    if (target == nullptr || target->blocked()) {
+      return false;
+    }
+    wlr_surface* surface = nullptr;
+    double sx = 0;
+    double sy = 0;
+    LayerSurface* layer = nullptr;
+    const View* view = m_server->viewAt(x, y, &surface, &sx, &sy, &layer);
+    return layer == nullptr && view == target;
+  }
+
   bool Cursor::pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view) {
     // Scene hit testing lets covered chrome stay covered by windows and panels. Mod+left and Mod+right on the frame
     // grab the window as they do on its content.
@@ -365,6 +378,72 @@ namespace umbriel {
         || !isPassthrough()
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       return false;
+    }
+    if (!modHeld && (button == BTN_LEFT || button == BTN_MIDDLE || button == BTN_RIGHT)) {
+      // Sync before hit-testing so clicks between frames cannot hit stale geometry or a destroyed `View*`.
+      m_server->syncDragPill();
+      if (DragPill* pill = m_server->dragPillOrNull(); pill != nullptr) {
+        if (const auto edge = pill->hitTestEdge(m_cursor->x, m_cursor->y)) {
+          if (View* target = pill->targetView();
+              target != nullptr && isDragPillUncoveredAt(m_cursor->x, m_cursor->y, target)) {
+            const auto& pillCfg = config().appearance.dragPill;
+            if (button == BTN_MIDDLE || button == BTN_RIGHT) {
+              const auto& action = button == BTN_MIDDLE ? pillCfg.middleClick : pillCfg.rightClick;
+              if (action) {
+                m_lastPillClick = {};
+                clearPointerFocus();
+                m_server->focusView(target, FocusReason::PointerPress);
+                if (!target->blocked()
+                    && target->inputDelegate()->acceptsKeyboardFocus()
+                    && m_server->seat()->wlr()->keyboard_state.focused_surface
+                        == target->inputDelegate()->rootSurface()) {
+                  m_server->executeAction(*action);
+                }
+                m_swallowedButtons.push_back(button);
+                return true;
+              }
+            } else {
+              clearPointerFocus();
+              m_server->focusView(target, FocusReason::PointerPress);
+              const double dx = m_cursor->x - m_lastPillClick.x;
+              const double dy = m_cursor->y - m_lastPillClick.y;
+              if (pillCfg.doubleClick
+                  && m_lastPillClick.view == target
+                  && timeMsec - m_lastPillClick.timeMsec <= kDoubleClickMsec
+                  && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+                m_lastPillClick = {};
+                if (pillCfg.doubleClick->action == KeybindAction::ToggleMaximize) {
+                  const bool wasMaximized =
+                      target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+                  target->setMaximizedLikeClientRequest(!wasMaximized);
+                } else if (
+                    !target->blocked()
+                    && target->inputDelegate()->acceptsKeyboardFocus()
+                    && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+                ) {
+                  m_server->executeAction(*pillCfg.doubleClick);
+                }
+                m_swallowedButtons.push_back(button);
+                return true;
+              }
+              m_lastPillClick = {.timeMsec = timeMsec, .x = m_cursor->x, .y = m_cursor->y, .view = target};
+              // Maximized windows keep pills visible for click/wheel gestures but block joystick movement.
+              const bool maximized =
+                  target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+              if (!maximized
+                  && beginMove(
+                      target, button, {.deferUntilThreshold = true, .joystick = true, .carryTabGroup = true}
+                  )) {
+                pill->beginDrag(*edge);
+                m_server->syncDragPill();
+                return true;
+              }
+              m_swallowedButtons.push_back(button);
+              return true;
+            }
+          }
+        }
+      }
     }
     const bool modGrab = modHeld && (button == BTN_LEFT || button == BTN_RIGHT);
     const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
@@ -382,21 +461,43 @@ namespace umbriel {
       if (beginResize(target, hit->edges, button)) {
         return true;
       }
-    } else if (button == BTN_LEFT && hit->part == SsdFramePart::TitleBar) {
-      m_server->focusView(target, FocusReason::PointerPress);
-      const double dx = m_cursor->x - m_lastTitleBarClick.x;
-      const double dy = m_cursor->y - m_lastTitleBarClick.y;
-      if (m_lastTitleBarClick.view == target
-          && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
-          && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
-        m_lastTitleBarClick = {};
-        const bool maximized =
-            target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
-        target->setMaximizedLikeClientRequest(!maximized);
-      } else {
-        m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
-        if (beginMove(target, button, true)) {
-          return true;
+    } else if (hit->part == SsdFramePart::TitleBar) {
+      const auto& titleBar = config().appearance.titleBar;
+      if (button == BTN_LEFT) {
+        m_server->focusView(target, FocusReason::PointerPress);
+        const double dx = m_cursor->x - m_lastTitleBarClick.x;
+        const double dy = m_cursor->y - m_lastTitleBarClick.y;
+        if (!target->blocked()
+            && titleBar.actions.doubleClick
+            && m_lastTitleBarClick.view == target
+            && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
+            && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+          m_lastTitleBarClick = {};
+          if (titleBar.actions.doubleClick->action == KeybindAction::ToggleMaximize) {
+            const bool wasMaximized =
+                target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+            target->setMaximizedLikeClientRequest(!wasMaximized);
+          } else if (
+              target->inputDelegate()->acceptsKeyboardFocus()
+              && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+          ) {
+            m_server->executeAction(*titleBar.actions.doubleClick);
+          }
+        } else {
+          m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
+          if (beginMove(target, button, {.deferUntilThreshold = true})) {
+            return true;
+          }
+        }
+      } else if (!target->blocked() && (button == BTN_MIDDLE || button == BTN_RIGHT)) {
+        const auto& action = button == BTN_MIDDLE ? titleBar.actions.middleClick : titleBar.actions.rightClick;
+        if (action) {
+          m_lastTitleBarClick = {};
+          m_server->focusView(target, FocusReason::PointerPress);
+          if (target->inputDelegate()->acceptsKeyboardFocus()
+              && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
+            m_server->executeAction(*action);
+          }
         }
       }
     } else if (

@@ -9,6 +9,7 @@
 #include "layout/scrolling.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/drag_pill.h"
 #include "scene/hint_rect.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
@@ -108,6 +109,15 @@ namespace umbriel {
     return grab != nullptr && grab->view == view && !grab->pending;
   }
 
+  bool Cursor::hasManualDrag() const {
+    if (const auto* grab = std::get_if<MoveGrab>(&m_grab)) {
+      return !grab->joystick;
+    }
+    return std::holds_alternative<FloatingResizeGrab>(m_grab)
+        || std::holds_alternative<TiledResizeGrab>(m_grab)
+        || std::holds_alternative<PendingResizeGrab>(m_grab);
+  }
+
   bool Cursor::isDraggingIntoLayout() const {
     const auto* grab = std::get_if<MoveGrab>(&m_grab);
     return grab != nullptr && !grab->pending && grab->target == DragTarget::Tiled;
@@ -134,10 +144,11 @@ namespace umbriel {
     return isResizingWorkspace(workspace) && grab->edgeDrag;
   }
 
-  bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold) {
+  bool Cursor::beginMove(View* view, uint32_t button, MoveOptions options) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
+    bool deferUntilThreshold = options.deferUntilThreshold;
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
     view = view->placementRoot();
     if (!isPassthrough()) {
@@ -146,7 +157,11 @@ namespace umbriel {
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
         scratchpad != nullptr && !tiled && scratchpad->contains(view)) {
+      const bool wasMaximized = view->maximizedToEdges() || view->floatingMaximized();
       view->restoreMaximizedForMove();
+      if (wasMaximized) {
+        view->setPosition(view->layoutTargetX(), view->layoutTargetY());
+      }
     }
 
     if (!tiled && (view->region() || view->floatingMaximized())) {
@@ -182,6 +197,8 @@ namespace umbriel {
         .startY = m_cursor->y,
         .lastX = m_cursor->x,
         .lastY = m_cursor->y,
+        .carryTabGroup = options.carryTabGroup,
+        .joystick = options.joystick,
         .tabGroup = {},
     };
     if (grab.sourceWorkspace != nullptr) {
@@ -317,6 +334,7 @@ namespace umbriel {
     };
     m_grabButton = button;
     view->beginFloatingResize(edges);
+    view->beginResizePhysics(edges);
     updateInteractiveCursor(view);
     return true;
   }
@@ -352,7 +370,7 @@ namespace umbriel {
         || !m_clientPointerPress
         || m_clientPointerPress->button != *button
         || m_clientPointerPress->serial != m_server->seat()->wlr()->pointer_state.grab_serial
-        || !beginMove(view, *button, true)) {
+        || !beginMove(view, *button, {.deferUntilThreshold = true})) {
       return;
     }
     auto& grab = std::get<MoveGrab>(m_grab);
@@ -405,20 +423,57 @@ namespace umbriel {
     beginResize(grab.view, grab.edges, grab.button);
   }
 
+  std::pair<double, double> Cursor::effectiveDragPointer(const MoveGrab& grab) const {
+    if (!grab.joystick) {
+      return {m_cursor->x, m_cursor->y};
+    }
+    const DragPillDelta scaled = dragPillJoystickDelta(
+        m_cursor->x - grab.startX, m_cursor->y - grab.startY, config().appearance.dragPill.sensitivity
+    );
+    double pointerX = grab.startX + scaled.dx;
+    double pointerY = grab.startY + scaled.dy;
+    if (grab.view != nullptr) {
+      // Clamp against the closest output's usable area so tossed windows stop at the screen
+      // boundary while tiled drops and cross-output moves match the visual window position.
+      double clampedX = pointerX;
+      double clampedY = pointerY;
+      wlr_output_layout_closest_point(m_server->outputLayout(), nullptr, pointerX, pointerY, &clampedX, &clampedY);
+      const wlr_box bounds = m_server->usableAreaAt(clampedX, clampedY);
+      if (bounds.width > 0 && bounds.height > 0) {
+        const int targetX = static_cast<int>(std::lround(pointerX - grab.offsetX));
+        const int targetY = static_cast<int>(std::lround(pointerY - grab.offsetY));
+        const FloatingPoint clamped = grab.view->grabbableOrigin({targetX, targetY}, bounds);
+        if (clamped.x != targetX) {
+          pointerX = static_cast<double>(clamped.x) + grab.offsetX;
+        }
+        if (clamped.y != targetY) {
+          pointerY = static_cast<double>(clamped.y) + grab.offsetY;
+        }
+      }
+    }
+    return {pointerX, pointerY};
+  }
+
   void Cursor::processMove() {
     auto* grab = std::get_if<MoveGrab>(&m_grab);
     if (grab == nullptr || grab->view == nullptr) {
       resetMode();
       return;
     }
+    const auto [pointerX, pointerY] = effectiveDragPointer(*grab);
+    if (grab->joystick) {
+      if (DragPill* pill = m_server->dragPillOrNull()) {
+        pill->setDragOffset(m_cursor->x - grab->startX, m_cursor->y - grab->startY);
+      }
+    }
     grab->view->setDragPosition(
-        static_cast<int>(m_cursor->x - grab->offsetX), static_cast<int>(m_cursor->y - grab->offsetY),
-        grab->stackingLayout
+        static_cast<int>(std::lround(pointerX - grab->offsetX)),
+        static_cast<int>(std::lround(pointerY - grab->offsetY)), grab->stackingLayout
     );
     if (grab->physics) {
-      grab->view->moveDragPhysics(m_cursor->x - grab->lastX, m_cursor->y - grab->lastY);
-      grab->lastX = m_cursor->x;
-      grab->lastY = m_cursor->y;
+      grab->view->moveDragPhysics(pointerX - grab->lastX, pointerY - grab->lastY);
+      grab->lastX = pointerX;
+      grab->lastY = pointerY;
     }
     presentGrabbedViewSpanning();
   }
@@ -442,7 +497,7 @@ namespace umbriel {
       const int width = view->floatingSize()[0];
       const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
       view->restoreMaximizedForMove();
-      view->clearRegion(false);
+      view->clearRegion(true);
       grab.preDragX = view->layoutTargetX();
       grab.preDragY = view->layoutTargetY();
       const auto restored = view->floatingSize();
@@ -454,6 +509,7 @@ namespace umbriel {
       view->setDragPosition(m_cursor->x - grab.offsetX, m_cursor->y - grab.offsetY, grab.stackingLayout);
     }
     m_lastTitleBarClick = {};
+    m_lastPillClick = {};
     grab.pending = false;
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceHeights = captureColumnHeights(*grab.sourceWorkspace, *grab.view);
@@ -495,7 +551,8 @@ namespace umbriel {
     if (grab->target != DragTarget::Tiled) {
       return;
     }
-    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
+    const auto [pointerX, pointerY] = effectiveDragPointer(*grab);
+    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), pointerX, pointerY);
     Output* output = m_server->outputFromWlr(wlrOutput);
     if (output == nullptr || output->workspaceGroup() == nullptr || output->workspaceGroup()->active() == nullptr) {
       return;
@@ -505,7 +562,7 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->viewAt(pointerX, pointerY, &surface, &sx, &sy, &layer);
     if (layer != nullptr) {
       return;
     }
@@ -515,7 +572,7 @@ namespace umbriel {
       return;
     }
     grab->drop = computeDropTarget(
-        *workspace, m_cursor->x, m_cursor->y, grab->view,
+        *workspace, pointerX, pointerY, grab->view,
         DropTargetOptions{
             .clipHintToUsable = true,
             .reserveScrollingViewportEdges = true,
@@ -568,8 +625,8 @@ namespace umbriel {
       clearDropZonePreview();
       return;
     }
-    Output* output =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
+    const auto [pointerX, pointerY] = effectiveDragPointer(*grab);
+    Output* output = m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), pointerX, pointerY));
     if (output == nullptr || output->workspaceGroup() == nullptr) {
       clearDropZonePreview();
       return;
@@ -587,16 +644,16 @@ namespace umbriel {
       wlr_output* other = wlr_output_layout_output_at(m_server->outputLayout(), x, y);
       return other != nullptr && other != output->wlr();
     };
-    if (m_cursor->x - area.x < kDropZoneEdge && adjacent(area.x - 1, m_cursor->y)) {
+    if (pointerX - area.x < kDropZoneEdge && adjacent(area.x - 1, pointerY)) {
       shared |= WLR_EDGE_LEFT;
     }
-    if (area.x + area.width - m_cursor->x <= kDropZoneEdge && adjacent(area.x + area.width, m_cursor->y)) {
+    if (area.x + area.width - pointerX <= kDropZoneEdge && adjacent(area.x + area.width, pointerY)) {
       shared |= WLR_EDGE_RIGHT;
     }
-    if (m_cursor->y - area.y < kDropZoneEdge && adjacent(m_cursor->x, area.y - 1)) {
+    if (pointerY - area.y < kDropZoneEdge && adjacent(pointerX, area.y - 1)) {
       shared |= WLR_EDGE_TOP;
     }
-    if (area.y + area.height - m_cursor->y <= kDropZoneEdge && adjacent(m_cursor->x, area.y + area.height)) {
+    if (area.y + area.height - pointerY <= kDropZoneEdge && adjacent(pointerX, area.y + area.height)) {
       shared |= WLR_EDGE_BOTTOM;
     }
     if (grab->dwellOutput != output || grab->dwellEdges != shared) {
@@ -616,7 +673,7 @@ namespace umbriel {
         }
       }
     }
-    const auto hit = dropZoneAt(area, m_cursor->x, m_cursor->y, grab->dwellReady ? 0 : shared);
+    const auto hit = dropZoneAt(area, pointerX, pointerY, grab->dwellReady ? 0 : shared);
     // A zone that catches nothing leaves the drop free instead of handing the pointer to a neighboring zone.
     const DropZoneAction action = hit ? zones.forRegion(*hit) : DropZoneAction::None;
     if (action == DropZoneAction::None) {
@@ -666,9 +723,41 @@ namespace umbriel {
     // State first, placement second: a window that refused the drag's target
     // (a fullscreen window cannot be pinned) is still tiled here and drops back
     // into the layout rather than staying detached.
+    const auto [pointerX, pointerY] = effectiveDragPointer(*grab);
     Output* destination =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
+        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), pointerX, pointerY));
     Workspace* workspace = dropWorkspace(*m_server, *view, destination);
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
+        scratchpad != nullptr && destination != nullptr) {
+      const bool fromHiddenPad = scratchpad->memberOfHiddenPad(view);
+      // A modal pad showing on the drop output adopts the window instead of the workspace underneath it (non-modal
+      // pads do not adopt drops). A member of a hidden pad has already left its pad with the pointer, so the visible
+      // pad adopts it; a member of a pad that is still showing roams with it instead. A lifted tab group or pin
+      // gesture keeps the workspace drop. Pinned by tests/harness/checks/scratchpad/drag_into_pad.sh.
+      if ((!scratchpad->contains(view) || fromHiddenPad)
+          && grab->tabGroup.tabs.empty()
+          && grab->target != DragTarget::Pinned
+          && scratchpad->dropInto(view, destination, grab->sourceWorkspace, dropX, dropY)) {
+        resetMode();
+        m_server->focusView(view, FocusReason::DragDrop);
+        return;
+      }
+      // A member released while its pad is hidden leaves the pad with the pointer so it lands where released rather
+      // than vanishing with the pad. A visible pad follows the window instead.
+      if (fromHiddenPad) {
+        scratchpad->dropOut(view, destination);
+        for (View* tab : grab->tabGroup.tabs) {
+          if (tab != view && scratchpad->memberOfHiddenPad(tab)) {
+            scratchpad->dropOut(tab, destination);
+          }
+        }
+        // The window left its pad, so the drop now belongs to the workspace under the pointer: the grab still aims at
+        // the closed pad's layout. Set the workspace before refinement so a no-target area (e.g. a panel) still lands.
+        workspace = dropWorkspace(*m_server, *view, destination);
+        grab->drop = DropTarget{.workspace = workspace};
+        updateDropTarget();
+      }
+    }
     if (grab->target == DragTarget::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     } else {
@@ -741,7 +830,9 @@ namespace umbriel {
       return;
     }
 
-    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
+    const auto [pointerX, pointerY] =
+        grab != nullptr ? effectiveDragPointer(*grab) : std::pair<double, double>{m_cursor->x, m_cursor->y};
+    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), pointerX, pointerY);
     Output* output = m_server->outputFromWlr(wlrOutput);
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
         scratchpad != nullptr && scratchpad->contains(view)) {
@@ -1013,6 +1104,17 @@ namespace umbriel {
     if (m_lastTitleBarClick.view == view) {
       m_lastTitleBarClick = {};
     }
+    if (m_lastPillClick.view == view) {
+      m_lastPillClick = {};
+    }
+    if (m_dragPillWheelView == view) {
+      m_dragPillWheelView = nullptr;
+      m_dragPillWheelAccum = 0.0;
+    }
+    if (m_titleBarWheelView == view) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = nullptr;
+    }
     if (m_lastTiledEdgeClick.view == view) {
       m_lastTiledEdgeClick = {};
     }
@@ -1052,66 +1154,10 @@ namespace umbriel {
     if (view == nullptr) {
       return 0;
     }
-    // Only advertise resize when the pointer is near the edge that would be grabbed.
-    constexpr double kHoverSlop = 28.0;
-
     if (view->floating()) {
-      if (view->sceneTree() == nullptr) {
-        return 0;
-      }
-      const wlr_box& geo = view->geometryBox();
-      const double left = view->layoutX() + geo.x;
-      const double top = view->layoutY() + geo.y;
-      const double right = left + geo.width;
-      const double bottom = top + geo.height;
-      const double distLeft = std::abs(m_cursor->x - left);
-      const double distRight = std::abs(m_cursor->x - right);
-      const double distTop = std::abs(m_cursor->y - top);
-      const double distBottom = std::abs(m_cursor->y - bottom);
-      const double nearestH = std::min(distLeft, distRight);
-      const double nearestV = std::min(distTop, distBottom);
-      if (std::min(nearestH, nearestV) > kHoverSlop) {
-        return 0;
-      }
-      return floatResizeEdges(view);
+      return view->sceneTree() != nullptr ? floatResizeEdges(view) : 0;
     }
-
-    if (view->workspace() == nullptr) {
-      return 0;
-    }
-    Workspace* workspace = view->workspace();
-    const wlr_box box = workspace->presentedTiledBox(view);
-    if (box.width <= 0 || box.height <= 0) {
-      return 0;
-    }
-    wlr_box reachable = box;
-    if (workspace->group() != nullptr && workspace->group()->output() != nullptr) {
-      const wlr_box usable = workspace->usableArea();
-      if (!wlr_box_intersection(&reachable, &box, &usable)) {
-        return 0;
-      }
-    }
-    uint32_t edges =
-        workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, m_cursor->x, m_cursor->y));
-    // Advertise an edge that extends past the output from the reachable
-    // output boundary, since the pointer cannot approach the real edge.
-    const double left = reachable.x;
-    const double right = reachable.x + reachable.width;
-    const double top = reachable.y;
-    const double bottom = reachable.y + reachable.height;
-    if ((edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      const double dist = (edges & WLR_EDGE_LEFT) != 0 ? std::abs(m_cursor->x - left) : std::abs(m_cursor->x - right);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
-      }
-    }
-    if ((edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0) {
-      const double dist = (edges & WLR_EDGE_TOP) != 0 ? std::abs(m_cursor->y - top) : std::abs(m_cursor->y - bottom);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
-      }
-    }
-    return edges;
+    return tiledResizeEdges(view, m_cursor->x, m_cursor->y);
   }
 
 } // namespace umbriel

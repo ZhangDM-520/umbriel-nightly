@@ -64,6 +64,13 @@ namespace umbriel {
       return lhs.allowTearing == rhs.allowTearing;
     }
 
+    bool sameSurfaceScalePolicy(const OutputRule* before, const OutputRule* after) {
+      static const OutputRule defaults;
+      const OutputRule& lhs = before != nullptr ? *before : defaults;
+      const OutputRule& rhs = after != nullptr ? *after : defaults;
+      return lhs.renderScale == rhs.renderScale && lhs.supersampleFullscreen == rhs.supersampleFullscreen;
+    }
+
     bool sameOutputScreenEffect(const OutputRule* before, const OutputRule* after) {
       static const OutputRule defaults;
       const OutputRule& lhs = before != nullptr ? *before : defaults;
@@ -86,7 +93,9 @@ namespace umbriel {
           return false;
         }
       }
-      return before.windowsDrag == after.windowsDrag && before.windowsResize.enabled == after.windowsResize.enabled;
+      return before.windowsDrag == after.windowsDrag
+          && before.windowsResize.enabled == after.windowsResize.enabled
+          && before.windowsResize.physics == after.windowsResize.physics;
     }
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
@@ -163,6 +172,29 @@ namespace umbriel {
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
     }
 
+    bool sameTitleBarGeometry(const Config::Appearance::TitleBar& before, const Config::Appearance::TitleBar& after) {
+      if (before == after) {
+        return true;
+      }
+      Config::Appearance::TitleBar lhs = before;
+      Config::Appearance::TitleBar rhs = after;
+      lhs.actions = {};
+      rhs.actions = {};
+      return lhs == rhs;
+    }
+    bool sameAppearanceChrome(const Config::Appearance& before, const Config::Appearance& after) {
+      if (before == after) {
+        return true;
+      }
+      Config::Appearance lhs = before;
+      Config::Appearance rhs = after;
+      lhs.dragPill = {};
+      rhs.dragPill = {};
+      lhs.titleBar.actions = {};
+      rhs.titleBar.actions = {};
+      return lhs == rhs;
+    }
+
     bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
       size_t beforeIndex = 0;
       size_t afterIndex = 0;
@@ -207,6 +239,21 @@ namespace umbriel {
         add(*corner.action);
       }
     }
+    const auto& dragPill = config.appearance.dragPill;
+    for (const auto& action :
+         {dragPill.doubleClick, dragPill.middleClick, dragPill.rightClick, dragPill.scrollUp, dragPill.scrollDown}) {
+      if (action) {
+        add(*action);
+      }
+    }
+    const auto& titleBarActions = config.appearance.titleBar.actions;
+    for (const auto* action :
+         {&titleBarActions.doubleClick, &titleBarActions.middleClick, &titleBarActions.rightClick,
+          &titleBarActions.scrollUp, &titleBarActions.scrollDown}) {
+      if (*action) {
+        add(**action);
+      }
+    }
     std::ranges::sort(roots);
     roots.erase(std::ranges::unique(roots).begin(), roots.end());
     return roots;
@@ -243,6 +290,7 @@ namespace umbriel {
             && (selectsEffect(before.windowRules) || selectsEffect(after.windowRules)));
     return {
         .outputState = outputState,
+        .surfaceScalePolicy = outputNamesChanged || outputProjectionChanged(before, after, sameSurfaceScalePolicy),
         .tearingPolicy = tearingPolicy,
         .directScanoutPolicy = directScanoutPolicy,
         .workspaceInventory = workspaceInventory,
@@ -252,11 +300,11 @@ namespace umbriel {
             || before.workspaceRules != after.workspaceRules
             || before.appearance.totalBorderWidth() != after.appearance.totalBorderWidth()
             || before.appearance.tabBar != after.appearance.tabBar
-            || before.appearance.titleBar != after.appearance.titleBar,
+            || !sameTitleBarGeometry(before.appearance.titleBar, after.appearance.titleBar),
         .sceneBlur = sceneBlur,
         // [colors] owns the border, backdrop, insert-hint, and shadow colors, so
         // any color edit refreshes window chrome.
-        .viewChrome = before.appearance != after.appearance
+        .viewChrome = !sameAppearanceChrome(before.appearance, after.appearance)
             || before.colors != after.colors
             || before.windowRules != after.windowRules
             || focusAppearance,
@@ -278,6 +326,7 @@ namespace umbriel {
   ConfigEffects ConfigEffects::everything() {
     return {
         .outputState = true,
+        .surfaceScalePolicy = true,
         .tearingPolicy = true,
         .directScanoutPolicy = true,
         .workspaceInventory = true,
@@ -393,6 +442,7 @@ namespace umbriel {
       out += name;
     };
     add(outputState, "output state");
+    add(surfaceScalePolicy, "surface scale policy");
     add(tearingPolicy, "tearing policy");
     add(directScanoutPolicy, "direct scanout policy");
     add(workspaceInventory, "workspace inventory");

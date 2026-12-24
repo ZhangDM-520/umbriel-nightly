@@ -12,6 +12,12 @@ printf '{"cmd":"workspaces"}\n' | socat -t 5 STDIO "$UMBRIEL_SOCKET"
 
 Replies use `{"ok": ...}` or `{"err": "..."}`. Commands that take arguments send them as an `args` array of strings, one per command-line word.
 
+## Launch handoff
+
+Shell launchers can query `{"cmd":"capabilities"}`. An `ok.launch_exec` value of `true` indicates support for `umbriel launch-exec -- <program> [args...]`. Run it with the launcher's inherited `XDG_ACTIVATION_TOKEN` to record the launch process before the program opens its Wayland connection. The helper always attempts to execute the program, including when registration fails.
+
+A launcher that reports detached execution errors can pass a writable pipe descriptor in `UMBRIEL_LAUNCH_EXEC_STATUS_FD`. The helper marks the descriptor close-on-exec and writes a native `int` containing `errno` if execution fails.
+
 ## Queries
 
 | Request                                                                     | CLI                                                        |
@@ -91,25 +97,28 @@ Window entries include IDs, application identity, process ID, geometry, output, 
 
 Window state follows what Umbriel has decided, ahead of the client's redraw, the same way geometry reports layout targets:
 
-| Field                 | Meaning                                                                                                                                                                                                                                                                      |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `floating`            | Outside the tiled layout                                                                                                                                                                                                                                                     |
-| `region`              | Edge placement region (`left`, `right`, `top`, `bottom`, `top_left`, `top_right`, `bottom_left`, `bottom_right`), or `null`; retained under maximize and fullscreen within stacking                                                                                          |
-| `title_bar`           | Umbriel's server-side title bar is enabled for this window in its current state                                                                                                                                                                                              |
-| `windowed_fullscreen` | Told it is fullscreen by `window-toggle-windowed-fullscreen` while it keeps its size; `fullscreen` stays `false`                                                                                                                                                             |
-| `fullscreen`          | Fullscreen                                                                                                                                                                                                                                                                   |
-| `maximized`           | Maximized by `window-toggle-maximize` (a full-width column for a tiled window) or by maximize-to-edges                                                                                                                                                                       |
-| `maximized_to_edges`  | Maximized without gaps, struts, or borders                                                                                                                                                                                                                                   |
-| `pinned`              | Pinned above other windows on every workspace of its output. Its `workspace` is always the output's active workspace                                                                                                                                                         |
-| `minimizable`         | Supports minimize in its current placement: a mapped, unattached floating window on a workspace, outside a scratchpad and not pinned. Matches the minimize capability offered to the application; fullscreen or an active move or resize can still reject a minimize request |
-| `minimized`           | Hidden by `window-minimize`, the application, or the desktop shell; see [Minimize](window-states.md#minimize)                                                                                                                                                                |
-| `visible`             | On its output's active workspace (or pinned), not a hidden tab, not covered by a maximized tile, not minimized, and not in a hidden scratchpad; it may still be scrolled out of view                                                                                         |
-| `parent`              | ID of the window the client named as its parent, or `""`                                                                                                                                                                                                                     |
-| `column`, `row`       | Place in a scrolling strip, from 0; `-1` for floating windows and other layouts                                                                                                                                                                                              |
+| Field                  | Meaning                                                                                                                                                                                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `floating`             | Outside the tiled layout                                                                                                                                                                                                                                                     |
+| `region`               | Edge placement region (`left`, `right`, `top`, `bottom`, `top_left`, `top_right`, `bottom_left`, `bottom_right`), or `null`; retained under maximize and fullscreen within stacking                                                                                          |
+| `title_bar`            | Umbriel's server-side title bar is enabled for this window in its current state                                                                                                                                                                                              |
+| `title_bar_is_overlay` | The window's title bar uses overlay placement over client content (`title_bar_is_overlay = true`)                                                                                                                                                                            |
+| `windowed_fullscreen`  | Told it is fullscreen by `window-toggle-windowed-fullscreen` while it keeps its size; `fullscreen` stays `false`                                                                                                                                                             |
+| `fullscreen`           | Fullscreen                                                                                                                                                                                                                                                                   |
+| `maximized`            | Maximized by `window-toggle-maximize` (a full-width column for a tiled window) or by maximize-to-edges                                                                                                                                                                       |
+| `maximized_to_edges`   | Maximized without gaps, struts, or borders                                                                                                                                                                                                                                   |
+| `pinned`               | Pinned above other windows on every workspace of its output. Its `workspace` is always the output's active workspace                                                                                                                                                         |
+| `minimizable`          | Supports minimize in its current placement: a mapped, unattached floating window on a workspace, outside a scratchpad and not pinned. Matches the minimize capability offered to the application; fullscreen or an active move or resize can still reject a minimize request |
+| `minimized`            | Hidden by `window-minimize`, the application, or the desktop shell; see [Minimize](window-states.md#minimize)                                                                                                                                                                |
+| `visible`              | On its output's active workspace (or pinned), not a hidden tab, not covered by a maximized tile, not minimized, and not in a hidden scratchpad; it may still be scrolled out of view                                                                                         |
+| `parent`               | ID of the window the client named as its parent, or `""`                                                                                                                                                                                                                     |
+| `column`, `row`        | Place in a scrolling strip, from 0; `-1` for floating windows and other layouts                                                                                                                                                                                              |
 
 Workspace entries include a stable ID, display name, index, output, layout, occupancy, and active and focused states. The `layout` field is `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`. Use the `named` boolean instead of guessing from the display name; an explicitly named workspace may still be called `"2"`. `window_count` counts its mapped windows. Pinned windows belong to the output, so neither `occupied` nor `window_count` includes them. `focused_window` is the ID of the window it last focused (`""` when none), `urgent` is set while any of its windows is urgent, and `layout_override` is set while a runtime `workspace-set-layout` replaces the configured layout.
 
 The `previous` boolean marks the previous active workspace on each output, using the same history as `back_and_forth`. It is false for every workspace on an output before its first switch or after its previous workspace is removed. This field is also included in `workspaces` event snapshots.
+
+Use `umbriel workspace-activate ws-7 DP-1` (`{"cmd":"workspace-activate","args":["ws-7","DP-1"]}`) with the `id` and `output` from the same workspace entry. It focuses that output and activates exactly that workspace, even with `back_and_forth` enabled. It never creates or moves a workspace. If the workspace disappeared or moved to another output, the request fails without changing focus.
 
 Layer entries describe layer-shell surfaces such as panels, launchers, and wallpapers: `layer`, `namespace`, `output`, `mapped`, `pid`, `keyboard_interactivity` (`none`, `exclusive`, or `on_demand`), `focused` while the surface holds the keyboard, `exclusive_zone`, `anchor` (the anchored edges), `margin`, and the arranged geometry `x`, `y`, `w`, and `h` in layout coordinates.
 
@@ -205,6 +214,8 @@ An unknown family returns an error and closes the subscription.
 
 The `overview` payload contains `open` and `mode` (`"workspaces"`, `"spread"` or `"switcher"`). `open` becomes false when closing starts.
 
+The `keyboard_layout` payload contains `names` and the zero-based `current_index`. It is `null` when no physical keyboard has a usable layout, including on subscription and when the last keyboard disconnects.
+
 The `window-switcher-cycle` and `window-switcher-hold` actions accept optional `scope` (`"all"`, `"output"`, `"workspace"` or `"current"`) and `reverse` (boolean, default `false`) fields. For example, `umbriel msg window-switcher-cycle current reverse` steps backward on the current workspace.
 
 ### Screencast payload
@@ -250,7 +261,7 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
       "workspace_background": "#00000044",
       "badge": "#7AA3FFFF"
     },
-    "corner_radius": 10
+    "corner_radius": 12
   }
 }
 ```

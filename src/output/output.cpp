@@ -851,6 +851,32 @@ namespace umbriel {
     return rule == nullptr || rule->directScanout;
   }
 
+  wlr_scene_surface_scale Output::surfaceRenderScale(wlr_surface* surface) const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    if (rule == nullptr || !rule->renderScale.has_value()) {
+      // Keep the legacy hint floor for outputs without an explicit render scale.
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
+    }
+
+    wlr_surface* root = wlr_surface_get_root_surface(surface);
+    if (wlr_xwayland_surface_try_from_wlr_surface(root) != nullptr) {
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
+    }
+
+    // Subsurfaces and popups follow their window or layer surface.
+    View* view = View::fromSurface(root);
+    const LayerSurface* layer = view == nullptr ? LayerSurface::fromSurface(surface) : nullptr;
+    const bool exempt = (view != nullptr && !view->supersampled(rule->supersampleFullscreen))
+        || (layer != nullptr && !layer->supersampled());
+    const double scale = exempt ? m_output->scale : *rule->renderScale;
+    return {.hint = scale, .supersampled = scale > m_output->scale};
+  }
+
+  double Output::clientRenderScale() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    return rule != nullptr && rule->renderScale.has_value() ? *rule->renderScale : static_cast<double>(m_output->scale);
+  }
+
   bool Output::configuredTearingAllowed() const {
     const OutputRule* rule = outputRule();
     return rule != nullptr && rule->allowTearing;
@@ -1300,8 +1326,9 @@ namespace umbriel {
     }
     if (enabled) {
       kLog.info(
-          "output '{}': applied mode={}x{}@{}mHz scale={} transform={}", m_output->name, m_output->width,
-          m_output->height, m_output->refresh, m_output->scale, static_cast<int>(m_output->transform)
+          "output '{}': applied mode={}x{}@{}mHz scale={} render_scale={} transform={}", m_output->name,
+          m_output->width, m_output->height, m_output->refresh, m_output->scale, clientRenderScale(),
+          static_cast<int>(m_output->transform)
       );
     } else if (!desktopEnabled()) {
       const OutputRule* rule = outputRule();
@@ -1837,8 +1864,7 @@ namespace umbriel {
     if (surface == nullptr || self == nullptr || self->m_output == nullptr) {
       return;
     }
-    wlr_fractional_scale_v1_notify_scale(surface, self->m_output->scale);
-    wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(self->m_output->scale)));
+    wlr_scene_notify_surface_scale(self->m_server->scene(), surface, self->m_output);
   }
 
   Output::~Output() {
@@ -2395,6 +2421,14 @@ namespace umbriel {
     }
   }
 
+  void Output::applyWorkspaceReveal(wlr_scene_output_state_options& options) const {
+    if (m_workspaceGroup != nullptr && m_workspaceGroup->revealActive()) {
+      options.require_animation_success = true;
+      options.workspace_from = m_workspaceGroup->revealRoot(false);
+      options.workspace_to = m_workspaceGroup->revealRoot(true);
+    }
+  }
+
   void Output::handleFrame() {
     UMBRIEL_ZONE("Output::handleFrame");
     // A failed DRM commit can immediately queue another frame after logind revokes device access. Stop before that
@@ -2458,6 +2492,9 @@ namespace umbriel {
       m_workspaceGroup->refreshReveal();
     }
     updateFullscreenStack();
+    // Run after animations/reveal/fullscreen and before commitRenderedState() so live
+    // `wlr_scene_node_coords()` keeps pills locked to slides and snap-back animations.
+    m_server->syncDragPill();
     // Refresh after arrangement and animation so stacking and output transfers are current.
     const auto dimsBehind = [](const auto& rule) { return rule.dimBehind.value_or(0.0) > 0.0; };
     if (std::ranges::any_of(config().windowRules, dimsBehind)) {
@@ -2619,11 +2656,7 @@ namespace umbriel {
       if (sdrGamutStaged(m_sdrGamutTransform != nullptr, configuredSdrGamut(), hdrActive())) {
         sceneOptions.color_transform = m_sdrGamutTransform.get();
       }
-      sceneOptions.require_animation_success = m_workspaceGroup != nullptr && m_workspaceGroup->revealActive();
-      if (sceneOptions.require_animation_success) {
-        sceneOptions.workspace_from = m_workspaceGroup->revealRoot(false);
-        sceneOptions.workspace_to = m_workspaceGroup->revealRoot(true);
-      }
+      applyWorkspaceReveal(sceneOptions);
       bool built = false;
       {
         UMBRIEL_ZONE("Output::buildState");

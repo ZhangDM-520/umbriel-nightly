@@ -315,6 +315,8 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
+      m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
+      wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
@@ -404,7 +406,8 @@ namespace umbriel {
     for (wl_listener* listener :
          {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
           &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xFrameExtentsChanged, &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     if (m_rootSurfaceDestroy.link.next != nullptr) {
@@ -492,6 +495,7 @@ namespace umbriel {
     if (m_workspace == workspace) {
       return;
     }
+    cancelResizeGrab();
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
@@ -712,6 +716,7 @@ namespace umbriel {
     }
     m_onActiveWorkspace = active;
     if (!active) {
+      cancelResizeGrab();
       // The deferral only protects visible displaced pixels. A view parked under
       // the shared drag tree cannot travel or hide with its workspace, so land it
       // before the workspace stops presenting it.
@@ -720,7 +725,7 @@ namespace umbriel {
     // A hidden tab or a minimized window stays hidden when its workspace comes back.
     // A window the drag tree presents belongs to it, not to the workspace it was
     // carried out of, so leave its node and shadow exactly as the drag set them.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    const bool shown = active && m_mapped && !m_tabHidden && !m_minimized;
     if (!dragPresentationOwnsVisibility()) {
       if (m_sceneTree != nullptr) {
         wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
@@ -933,7 +938,7 @@ namespace umbriel {
         : currentOutput();
     return scratchpad->assignFromParent(
         this, parent,
-        ScratchpadManager::AutomaticAdmission{
+        ScratchpadManager::AdmissionOptions{
             .restoreOutput = restoreOutput,
             .restoreWorkspace = restoreWorkspace,
             .focusOrigin = scratchpad->outputFor(parent),
@@ -1146,13 +1151,13 @@ namespace umbriel {
     syncFractionalPresentation();
   }
 
-  void View::setScenePosition(double x, double y) {
+  void View::setScenePosition(double x, double y, std::optional<int> anchorX, std::optional<int> anchorY) {
     // An attached dialog's frame offset belongs to its parent's layoutAttachments().
     if (attached()) {
       return;
     }
-    const int ix = static_cast<int>(std::lround(x));
-    const int iy = static_cast<int>(std::lround(y));
+    const int ix = anchorX.value_or(static_cast<int>(std::lround(x)));
+    const int iy = anchorY.value_or(static_cast<int>(std::lround(y)));
     m_fractionalX = x - ix;
     m_fractionalY = y - iy;
     wlr_scene_node_set_position(&m_sceneTree->node, ix, iy);
@@ -1342,10 +1347,27 @@ namespace umbriel {
     for (const auto& capture : m_captureSources) {
       umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
-    forEachSurface(&Output::notifySurfaceScaleIter, output);
-    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+    refreshScaleHints();
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
+  }
+
+  void View::refreshScaleHints() {
+    Output* output = currentOutput();
+    if (output == nullptr || rootSurface() == nullptr) {
+      return;
+    }
+    forEachSurface(&Output::notifySurfaceScaleIter, output);
+    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+  }
+
+  bool View::supersampled(bool supersampleFullscreen) {
+    if (const std::optional<bool> rule = resolvedRules().supersample) {
+      return *rule;
+    }
+    return (!scheduledFullscreen() || supersampleFullscreen)
+        && m_contentType != ContentType::Game
+        && m_contentType != ContentType::Video;
   }
 
   View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {

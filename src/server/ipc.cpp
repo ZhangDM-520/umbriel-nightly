@@ -107,12 +107,10 @@ namespace umbriel {
       };
     }
 
-    // Nullopt when no physical keyboard exists; the caller then skips the send
-    // entirely so the event stream simply starts when a keyboard arrives.
-    std::optional<nlohmann::json> keyboardLayoutEvent(Server& server) {
+    nlohmann::json keyboardLayoutEvent(Server& server) {
       const auto state = server.keyboards().layoutState();
       if (!state.has_value()) {
-        return std::nullopt;
+        return nlohmann::json{{"event", "keyboard_layout"}, {"data", nullptr}};
       }
       return nlohmann::json{
           {"event", "keyboard_layout"},
@@ -568,6 +566,19 @@ namespace umbriel {
             && (req["cmd"] == "effect-audio" || req["cmd"] == "effect-uniforms"))) {
       return dispatchRequest(connection, req, line.size() + 1);
     }
+    if (req.is_object() && req.contains("cmd")) {
+      if (req["cmd"] == "capabilities") {
+        return R"({"ok":{"launch_exec":true}})";
+      }
+      if (req["cmd"] == "register-launch-process") {
+        const auto token = req.find("token");
+        return token != req.end()
+                && token->is_string()
+                && m_server->activation().registerLaunchProcess(token->get_ref<const std::string&>(), connection.fd)
+            ? R"({"ok":null})"
+            : R"({"err":"launch process registration rejected"})";
+      }
+    }
     std::string launchToken;
     if (req.is_object()) {
       if (const auto token = req.find("launch_token"); token != req.end()) {
@@ -719,8 +730,7 @@ namespace umbriel {
         wl_event_source_remove(connection.deadline);
         connection.deadline = nullptr;
       }
-      // Initial-state lines in a fixed order; prepareResponse appends the final newline. A keyboard_layout line with no
-      // keyboard is skipped, so that stream simply starts when a keyboard arrives.
+      // Initial-state lines in a fixed order; prepareResponse appends the final newline.
       std::string response;
       auto append = [&response](const nlohmann::json& event) {
         if (!response.empty()) {
@@ -743,9 +753,7 @@ namespace umbriel {
         append(overviewEvent(*m_server));
       }
       if ((requested & Ipc::EventKeyboardLayout) != 0) {
-        if (const auto event = keyboardLayoutEvent(*m_server)) {
-          append(*event);
-        }
+        append(keyboardLayoutEvent(*m_server));
       }
       if ((requested & Ipc::EventWindows) != 0) {
         appendPaced(Ipc::EventWindows, windowsEvent(*m_server));
@@ -886,11 +894,7 @@ namespace umbriel {
 
   void Ipc::notifyOverviewChanged() { broadcastEvent(EventOverview, overviewEvent(*m_server)); }
 
-  void Ipc::notifyKeyboardLayoutChanged() {
-    if (const auto event = keyboardLayoutEvent(*m_server)) {
-      broadcastEvent(EventKeyboardLayout, *event);
-    }
-  }
+  void Ipc::notifyKeyboardLayoutChanged() { broadcastEvent(EventKeyboardLayout, keyboardLayoutEvent(*m_server)); }
 
   void Ipc::notifySubmapChanged() { broadcastEvent(EventSubmap, submapEvent(*m_server)); }
 

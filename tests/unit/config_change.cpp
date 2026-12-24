@@ -217,6 +217,24 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
 }
 
+UMBRIEL_TEST(aRenderScaleChangeRefreshesSurfaceScalePolicy) {
+  Config before;
+  before.outputs.push_back({});
+  before.outputs.back().name = "DP-1";
+  before.outputs.back().scale = 1.25;
+
+  Config after = before;
+  after.outputs[0].renderScale = 2.0;
+
+  CHECK(ConfigChange::between(before, after).outputs);
+  CHECK(ConfigEffects::between(before, after).surfaceScalePolicy);
+  CHECK(!ConfigEffects::between(before, after).outputState);
+  // Dropping the key again must re-notify clients back to the logical scale.
+  CHECK(ConfigChange::between(after, before).outputs);
+  CHECK(ConfigEffects::between(after, before).surfaceScalePolicy);
+  CHECK(!ConfigEffects::between(after, before).outputState);
+}
+
 UMBRIEL_TEST(windowOpacityTimingRefreshesPresentationWithoutLayoutChanges) {
   Config before;
   Config after = before;
@@ -1298,7 +1316,10 @@ UMBRIEL_TEST(effectActionRootsAreUniqueAcrossKeybindsAndCorners) {
   }
   config.hotCorners.corners[0].enabled = true;
   config.hotCorners.corners[0].action = config.keybinds.front();
-  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "zebra"}));
+  Keybind titleBarBind;
+  CHECK(umbriel::parseAction("effect-window-set gamma", titleBarBind));
+  config.appearance.titleBar.actions.rightClick = titleBarBind;
+  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "gamma", "zebra"}));
 }
 
 UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
@@ -1314,6 +1335,46 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   after.colors.titleBar.close[0] = 0.25F;
   CHECK(!ConfigEffects::between(before, after).workspaceLayout);
   CHECK(ConfigEffects::between(before, after).viewChrome);
+}
+
+UMBRIEL_TEST(dragPillReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.dragPill.rightClick = bind;
+  after.appearance.dragPill.gap += 4;
+  after.appearance.dragPill.opacity = 0.5;
+  after.appearance.dragPill.enabled = !before.appearance.dragPill.enabled;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(ConfigChange::between(before, after).appearance);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
+  CHECK(!effects.effects);
+}
+
+UMBRIEL_TEST(dragPillEffectActionRootsRaiseEffectsChange) {
+  Config before;
+  Config after = before;
+  Keybind effectBind;
+  CHECK(umbriel::parseAction("effect-window-set pool --window window-1", effectBind));
+  after.appearance.dragPill.rightClick = effectBind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(effects.effects);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
+  CHECK(umbriel::configuredEffectActionRoots(after) == std::vector<std::string>({"pool"}));
+}
+
+UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.titleBar.actions.rightClick = bind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
 }
 
 int main() { return RUN_TESTS(); }
