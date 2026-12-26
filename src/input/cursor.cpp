@@ -14,6 +14,7 @@
 #include "overview/overview.h"
 #include "scene/drag_pill.h"
 #include "scene/ssd_frame.h"
+#include "server/activation.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -276,6 +277,7 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
+    refreshInteractiveCursor();
     if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
       return;
     }
@@ -2205,6 +2207,10 @@ namespace umbriel {
         setCompositorCursor(name != nullptr ? name : "default");
         return;
       }
+    }
+    if (config().input.cursor.feedbackOnLaunch && m_server->activation().hasPendingLaunch()) {
+      setCompositorCursor("wait");
+      return;
     }
     setCompositorCursor(nullptr);
   }
