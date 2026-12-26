@@ -95,7 +95,7 @@ static bool render_capture_scene(
   for (int i = 0; i < count; ++i) {
     entries[i].capture_visible = &regions[i];
   }
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (!list.failed
       && pass->fx_offscreen_buffers == NULL
       && !fx_render_pass_init_offscreen_buffers(data->render_pass, data->output->output)) {
@@ -164,8 +164,9 @@ struct wlr_buffer* umbrielfx_scene_snapshot(
 
   // Never read the scanout buffer. It may contain excluded surfaces, a hardware
   // transform or display-specific color encoding. Render upright into an SDR target.
-  struct fx_renderer* renderer = fx_get_renderer(target->renderer);
-  const struct wlr_drm_format* format = wlr_drm_format_set_get(&renderer->render_formats, DRM_FORMAT_XRGB8888);
+  const struct wlr_drm_format_set* render_formats = target->renderer->impl->get_render_formats(target->renderer);
+  const struct wlr_drm_format* format =
+      render_formats != NULL ? wlr_drm_format_set_get(render_formats, DRM_FORMAT_XRGB8888) : NULL;
   if (format == NULL) {
     return NULL;
   }
@@ -197,7 +198,7 @@ struct wlr_buffer* umbrielfx_scene_snapshot(
   if (effects != NULL) {
     memcpy(data.audio, effects->audio, sizeof(data.audio));
   }
-  struct fx_gles_render_pass* fx = fx_get_render_pass(pass);
+  struct fx_render_pass* fx = fx_get_render_pass(pass);
   fx->require_animation_success = true;
   pixman_region32_init_rect(&data.damage, 0, 0, width, height);
   render_background(pass, scene, buffer, &data.damage, WLR_RENDER_BLEND_MODE_NONE);
@@ -228,8 +229,9 @@ struct wlr_buffer* umbrielfx_cursor_snapshot(struct wlr_output_cursor* cursor) {
       || cursor->height > 1024) {
     return NULL;
   }
-  struct fx_renderer* renderer = fx_get_renderer(output->renderer);
-  const struct wlr_drm_format* format = wlr_drm_format_set_get(&renderer->render_formats, DRM_FORMAT_ARGB8888);
+  const struct wlr_drm_format_set* render_formats = output->renderer->impl->get_render_formats(output->renderer);
+  const struct wlr_drm_format* format =
+      render_formats != NULL ? wlr_drm_format_set_get(render_formats, DRM_FORMAT_ARGB8888) : NULL;
   if (format == NULL) {
     return NULL;
   }

@@ -5,8 +5,8 @@ vec3 sample_icc_slice(sampler2D table, float dim, vec2 rg, float b) {
   vec2 atlas_size = dim * vec2(2.0 * columns, ceil(dim / columns));
   vec2 tile = dim * vec2(2.0 * mod(b, columns), floor(b / columns));
   vec2 texel = tile + rg + vec2(0.5);
-  vec3 high = texture2D(table, texel / atlas_size).rgb;
-  vec3 low = texture2D(table, (texel + vec2(dim, 0.0)) / atlas_size).rgb;
+  vec3 high = texture(table, texel / atlas_size).rgb;
+  vec3 low = texture(table, (texel + vec2(dim, 0.0)) / atlas_size).rgb;
   // Reconstruction is linear, so bilinear filtering of the separate bytes
   // gives the same value as filtering the reconstructed RGB16 samples.
   return (high * 256.0 + low) / 257.0;

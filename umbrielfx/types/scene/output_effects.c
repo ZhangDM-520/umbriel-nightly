@@ -388,7 +388,7 @@ static void render_output_effect(
     struct fx_animation_history* history, const struct wlr_box* logical_box, const float* pointer,
     const struct fx_cursor_path* pointer_path, const struct render_data* data
 ) {
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (shader == NULL || shader->renderer != pass->buffer->renderer) {
     return;
   }
@@ -456,7 +456,7 @@ void render_output_zoom(struct scene_output_effects* effects, const struct rende
   if (effects == NULL || effects->zoom_factor <= 1.0 || (data->effect_capture && !data->include_capture_effects)) {
     return;
   }
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (!output_zoom_program(effects, &pass->buffer->renderer->wlr_renderer)) {
     return;
   }

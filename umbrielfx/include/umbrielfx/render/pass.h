@@ -1,12 +1,11 @@
 #ifndef SCENE_FX_RENDER_PASS_H
 #define SCENE_FX_RENDER_PASS_H
 
-#include "render/egl.h"
 #include "render/tracy.h"
 #include "types/fx/clipped_region.h"
 
-#include <GLES2/gl2.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <umbrielfx/render/effect.h>
 #include <umbrielfx/render/fx_renderer/fx_offscreen_buffers.h>
 #include <wlr/render/color.h>
@@ -14,12 +13,16 @@
 #include <wlr/render/pass.h>
 #include <wlr/render/swapchain.h>
 
-struct fx_gles_render_pass {
+struct fx_vk_image;
+
+struct fx_render_pass {
   struct wlr_render_pass base;
   struct fx_framebuffer* buffer;
   struct fx_framebuffer* output_buffer;
   float projection_matrix[9];
-  struct wlr_egl_context prev_ctx;
+  void* vk_cmd;      // VkCommandBuffer
+  void* vk_desc_set; // struct fx_vk_pass_state
+  bool vk_rendering_active;
   struct fx_render_timer* timer;
   struct wlr_drm_syncobj_timeline* signal_timeline;
   uint64_t signal_point;
@@ -39,9 +42,9 @@ struct fx_gles_render_pass {
   // SDR content is authored for; any other target keeps sRGB. Without a color
   // transform it is also the target encoding.
   enum wlr_color_transfer_function sdr_tf;
-  GLuint output_lut;
+  struct fx_vk_image* output_lut;
   float output_lut_dim;
-  GLuint output_icc_lut;
+  struct fx_vk_image* output_icc_lut;
   float output_icc_lut_dim;
   pixman_region32_t updated_region;
   // A new, resized or invalidated shared composition target needs every pixel initialized.
@@ -85,30 +88,26 @@ struct fx_gles_render_pass {
   // The target's unfiltered composition was copied into the output buffer's
   // effect capture; it becomes readable once the pass submits.
   bool effect_capture_saved;
-#ifdef TRACY_ENABLE
-  // Spans the pass's GPU work from begin to the end of submit's commands.
-  struct tracy_gpu_zone_context frame_gpu_zone;
-#endif
 };
 
-bool fx_render_pass_begin_animation(struct fx_gles_render_pass* pass);
+bool fx_render_pass_begin_animation(struct fx_render_pass* pass);
 // Opens a node-scoped capture over `box` in parent buffer pixels; callers must
 // translate subtree draws and damage by (-box->x, -box->y).
-bool fx_render_pass_begin_animation_box(struct fx_gles_render_pass* pass, const struct wlr_box* box);
-bool fx_render_pass_begin_isolation(struct fx_gles_render_pass* pass);
-void fx_render_pass_cancel_isolation(struct fx_gles_render_pass* pass);
+bool fx_render_pass_begin_animation_box(struct fx_render_pass* pass, const struct wlr_box* box);
+bool fx_render_pass_begin_isolation(struct fx_render_pass* pass);
+void fx_render_pass_cancel_isolation(struct fx_render_pass* pass);
 // Opens the pass's single group capture. box is in parent pixels; translate
 // draws into the capture before end_capture.
-bool fx_render_pass_begin_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box);
+bool fx_render_pass_begin_capture(struct fx_render_pass* pass, const struct wlr_box* box);
 void fx_render_pass_end_capture(
-    struct fx_gles_render_pass* pass, const struct wlr_box* box, const pixman_region32_t* clip
+    struct fx_render_pass* pass, const struct wlr_box* box, const pixman_region32_t* clip
 );
 // Releases a reusable shadow caster texture and returns its scratch buffer to the pool.
-void fx_render_pass_release_shadow_caster(struct fx_gles_render_pass* pass, struct wlr_texture* caster);
+void fx_render_pass_release_shadow_caster(struct fx_render_pass* pass, struct wlr_texture* caster);
 // `box` and `logical_box` are the node's boxes; `expand` (logical px) grows the
 // drawn rectangle on every side. `uv` in the program spans the drawn rectangle.
 void fx_render_pass_end_animation(
-    struct fx_gles_render_pass* pass, struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
+    struct fx_render_pass* pass, struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
     const struct wlr_box* box, const struct wlr_box* logical_box, enum wl_output_transform transform,
     const pixman_region32_t* clip, int expand
 );
@@ -119,7 +118,7 @@ void fx_render_pass_end_animation(
 // instead of destroying it (release via fx_render_pass_release_shadow_caster).
 // False requests the analytic fallback.
 bool fx_render_pass_end_animation_shadow(
-    struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
+    struct fx_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
     const pixman_region32_t* clip, struct wlr_texture** out_caster
 );
 
@@ -243,7 +242,7 @@ struct fx_render_blur_pass_options {
   struct clipped_fregion clipped_region;
 };
 
-struct fx_gles_render_pass* fx_get_render_pass(struct wlr_render_pass* render_pass);
+struct fx_render_pass* fx_get_render_pass(struct wlr_render_pass* render_pass);
 
 /**
  * Attaches the output's offscreen buffer set to the render pass. The
@@ -256,64 +255,64 @@ bool fx_render_pass_init_offscreen_buffers(struct wlr_render_pass* render_pass, 
  * allocating it on first use. NULL without offscreen buffers or when the
  * allocation failed.
  */
-struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_render_pass* pass);
+struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_render_pass* pass);
 
 /**
  * Render a fx texture.
  */
 void fx_render_pass_add_texture(
-    struct fx_gles_render_pass* render_pass, const struct fx_render_texture_options* options
+    struct fx_render_pass* render_pass, const struct fx_render_texture_options* options
 );
 
 /**
  * Render a rectangle.
  */
-void fx_render_pass_add_rect(struct fx_gles_render_pass* render_pass, const struct fx_render_rect_options* options);
+void fx_render_pass_add_rect(struct fx_render_pass* render_pass, const struct fx_render_rect_options* options);
 
 /**
  * Render a rectangle with a gradient.
  */
 void fx_render_pass_add_rect_grad(
-    struct fx_gles_render_pass* render_pass, const struct fx_render_rect_grad_options* options
+    struct fx_render_pass* render_pass, const struct fx_render_rect_grad_options* options
 );
 
 /**
  * Render a rounded rectangle.
  */
 void fx_render_pass_add_rounded_rect(
-    struct fx_gles_render_pass* render_pass, const struct fx_render_rounded_rect_options* options
+    struct fx_render_pass* render_pass, const struct fx_render_rounded_rect_options* options
 );
 
 /**
  * Render a two-color rounded border.
  */
-void fx_render_pass_add_border(struct fx_gles_render_pass* render_pass, const struct fx_render_border_options* options);
+void fx_render_pass_add_border(struct fx_render_pass* render_pass, const struct fx_render_border_options* options);
 
 /**
  * Render a rounded rectangle with a gradient.
  */
 void fx_render_pass_add_rounded_rect_grad(
-    struct fx_gles_render_pass* render_pass, const struct fx_render_rounded_rect_grad_options* options
+    struct fx_render_pass* render_pass, const struct fx_render_rounded_rect_grad_options* options
 );
 
 /**
  * Render a box shadow.
  */
 void fx_render_pass_add_box_shadow(
-    struct fx_gles_render_pass* pass, const struct fx_render_box_shadow_options* options
+    struct fx_render_pass* pass, const struct fx_render_box_shadow_options* options
 );
 
 /**
  * Render blur.
  */
-void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options);
+void fx_render_pass_add_blur(struct fx_render_pass* pass, struct fx_render_blur_pass_options* fx_options);
 
 /**
  * Render optimized blur. False when the blur or its copies fail, which leaves
  * the cache stale.
  */
 bool fx_render_pass_add_optimized_blur(
-    struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options
+    struct fx_render_pass* pass, struct fx_render_blur_pass_options* fx_options
 );
 
 /**
@@ -321,14 +320,14 @@ bool fx_render_pass_add_optimized_blur(
  * without falling back to live blur.
  */
 bool fx_render_pass_has_usable_optimized_blur(
-    const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos
+    const struct fx_render_pass* pass, const struct fx_offscreen_buffers* fbos
 );
 
 /**
  * Render from one buffer to another. False when the source cannot be sampled.
  */
 bool fx_render_pass_read_to_buffer(
-    struct fx_gles_render_pass* pass, pixman_region32_t* region, struct fx_framebuffer* dst_buffer,
+    struct fx_render_pass* pass, pixman_region32_t* region, struct fx_framebuffer* dst_buffer,
     struct fx_framebuffer* src_buffer
 );
 

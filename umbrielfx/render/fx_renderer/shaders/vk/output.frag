@@ -1,19 +1,26 @@
-// PQ exponentiation needs full fragment precision for smooth HDR output.
-precision highp float;
+#version 450
+#extension GL_GOOGLE_include_directive : require
 
-varying vec2 v_texcoord;
+layout(location = 0) in vec2 v_texcoord;
+layout(location = 0) out vec4 out_color;
 
-uniform sampler2D tex;
-uniform bool copy_encoded_sdr;
-uniform mat3 color_matrix;
-uniform int inverse_eotf;
-uniform sampler2D lut;
-uniform float lut_dim;
-uniform int has_lut;
-uniform sampler2D icc_lut;
-uniform float icc_lut_dim;
+layout(set = 0, binding = 1, std140) uniform FragUBO {
+  mat4 color_matrix;
+  int copy_encoded_sdr;
+  int inverse_eotf;
+  float lut_dim;
+  int has_lut;
+  float icc_lut_dim;
+  float _pad0;
+  float _pad1;
+  float _pad2;
+};
 
-vec3 sample_icc_lut(sampler2D table, float dim, vec3 rgb);
+layout(set = 0, binding = 2) uniform sampler2D tex;
+layout(set = 0, binding = 3) uniform sampler2D lut;
+layout(set = 0, binding = 4) uniform sampler2D icc_lut;
+
+#include "icc_lut.frag"
 
 #define TF_SRGB 1
 #define TF_PQ 2
@@ -58,24 +65,24 @@ float sample_lut(float value, float row) {
   float lower = floor(position);
   float upper = min(lower + 1.0, lut_dim - 1.0);
   float y = (row + 0.5) / 3.0;
-  float a = unpack_lut(texture2D(lut, vec2((lower + 0.5) / lut_dim, y)).ra);
-  float b = unpack_lut(texture2D(lut, vec2((upper + 0.5) / lut_dim, y)).ra);
+  float a = unpack_lut(texture(lut, vec2((lower + 0.5) / lut_dim, y)).ra);
+  float b = unpack_lut(texture(lut, vec2((upper + 0.5) / lut_dim, y)).ra);
   return mix(a, b, position - lower);
 }
 
 void main() {
-  vec4 color = texture2D(tex, v_texcoord);
+  vec4 color = texture(tex, v_texcoord);
 
   // Unconverting would zero RGB where alpha is zero, but a direct frame keeps it.
-  if (copy_encoded_sdr) {
-    gl_FragColor = color;
+  if (copy_encoded_sdr != 0) {
+    out_color = color;
     return;
   }
 
   float alpha = color.a;
   vec3 rgb = alpha == 0.0 ? vec3(0.0) : color.rgb / alpha;
 
-  rgb = color_matrix * rgb;
+  rgb = mat3(color_matrix) * rgb;
   if (inverse_eotf != TF_EXT_LINEAR || has_lut != 0) {
     rgb = max(rgb, vec3(0.0));
   }
@@ -94,5 +101,5 @@ void main() {
     rgb = vec3(sample_lut(rgb.r, 0.0), sample_lut(rgb.g, 1.0), sample_lut(rgb.b, 2.0));
   }
 
-  gl_FragColor = vec4(rgb * alpha, alpha);
+  out_color = vec4(rgb * alpha, alpha);
 }

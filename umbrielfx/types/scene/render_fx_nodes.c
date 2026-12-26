@@ -89,7 +89,7 @@ static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, in
   };
 }
 void render_border_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_render_pass* fx_pass,
     pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
 ) {
   struct wlr_scene_border* scene_border = wlr_scene_border_from_node(node);
@@ -154,7 +154,7 @@ void render_border_entry(
 }
 
 void render_shadow_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_render_pass* fx_pass,
     pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
 ) {
   struct wlr_scene_shadow* scene_shadow = wlr_scene_shadow_from_node(node);
@@ -206,7 +206,7 @@ void render_shadow_entry(
 }
 
 void render_optimized_blur_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_render_pass* fx_pass,
     struct wlr_scene* scene, struct wlr_box dst_box
 ) {
   if (!data->has_optimized_blur_consumer || (data->capture_exclusion && data->effect_capture)) {
@@ -242,7 +242,7 @@ void render_optimized_blur_entry(
 }
 
 void render_blur_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_render_pass* fx_pass,
     struct wlr_scene* scene, pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y,
     enum wl_output_transform node_transform
 ) {

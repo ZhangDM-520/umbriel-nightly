@@ -9,26 +9,6 @@
 
 #ifdef TRACY_ENABLE
 #include <tracy/TracyC.h>
-
-struct fx_renderer;
-
-struct tracy_data;
-struct tracy_gpu_zone_context {
-  struct tracy_data* tracy_data;
-  bool is_active;
-};
-
-// Private functions: Don't use these outside of this file!
-
-void tracy_gpu_zone_begin(
-    struct tracy_data* tracy_data, struct tracy_gpu_zone_context* out_ctx, const int line, const char* source,
-    const char* func, const char* name
-);
-void tracy_gpu_zone_end(struct tracy_gpu_zone_context* ctx);
-
-void tracy_gpu_context_collect(struct tracy_data* tracy_data);
-void tracy_gpu_context_destroy(struct tracy_data* tracy_data);
-struct tracy_data* tracy_gpu_context_new(struct fx_renderer* renderer);
 #endif // TRACY_ENABLE
 
 #define TRACY_WHEN_CONNECTED(fn) TRACY_FN(if (TracyCIsConnected){fn})
@@ -100,28 +80,20 @@ struct tracy_data* tracy_gpu_context_new(struct fx_renderer* renderer);
 #define TRACY_ZONE_VALUE(value) TRACY_FN(TracyCZoneValue(ctx, value);)
 
 /**
- * GPU Zone
+ * GPU Zone (Vulkan GPU zones are currently no-ops; CPU zones remain active)
  */
 
-#define TRACY_GPU_ZONE_START_NAME(renderer, name)                                                                      \
-  TRACY_FN(                                                                                                            \
-      struct tracy_gpu_zone_context gpu_ctx;                                                                           \
-      tracy_gpu_zone_begin(renderer->tracy_data, &gpu_ctx, __LINE__, __FILE__, __func__, name)                         \
-  )
-#define TRACY_GPU_ZONE_START(renderer)                                                                                 \
-  TRACY_FN(                                                                                                            \
-      struct tracy_gpu_zone_context gpu_ctx;                                                                           \
-      tracy_gpu_zone_begin(renderer->tracy_data, &gpu_ctx, __LINE__, __FILE__, __func__, __func__)                     \
-  )
-#define TRACY_GPU_ZONE_END TRACY_FN(tracy_gpu_zone_end(&gpu_ctx))
-#define TRACY_GPU_ZONE_COLLECT(renderer) TRACY_FN(tracy_gpu_context_collect(renderer->tracy_data))
+#define TRACY_GPU_ZONE_START_NAME(renderer, name) // noop
+#define TRACY_GPU_ZONE_START(renderer)            // noop
+#define TRACY_GPU_ZONE_END                        // noop
+#define TRACY_GPU_ZONE_COLLECT(renderer)          // noop
 
 /**
  * GPU Context
  */
 
-#define TRACY_GPU_CONTEXT_NEW(renderer) TRACY_FN(tracy_gpu_context_new(renderer))
-#define TRACY_GPU_CONTEXT_DESTROY(tracy_data) TRACY_FN(tracy_gpu_context_destroy(tracy_data);)
+#define TRACY_GPU_CONTEXT_NEW(renderer) NULL
+#define TRACY_GPU_CONTEXT_DESTROY(tracy_data) // noop
 
 /**
  * GPU/CPU Zones Helpers

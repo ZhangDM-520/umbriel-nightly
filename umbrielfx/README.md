@@ -1,6 +1,6 @@
 # umbrielfx
 
-Umbriel's scene graph and GLES2 renderer, a hard fork of [wlrfx/scenefx](https://github.com/wlrfx/scenefx).
+Umbriel's scene graph and Vulkan 1.3 renderer, a hard fork of [wlrfx/scenefx](https://github.com/wlrfx/scenefx).
 
 ## Layout
 
@@ -8,8 +8,8 @@ Umbriel's scene graph and GLES2 renderer, a hard fork of [wlrfx/scenefx](https:/
 | --------------------- | ------------------------------------------------------------------------ |
 | `include/umbrielfx/`  | Public API, the only headers the compositor sees                         |
 | `internal/`           | Private headers, not on the compositor's include path                    |
-| `render/`             | EGL setup, color transforms, pixel formats                               |
-| `render/fx_renderer/` | GLES2 renderer, render passes, effect programs, shaders                  |
+| `render/`             | Color transforms, pixel formats, Vulkan device/image/pipeline helpers    |
+| `render/fx_renderer/` | Vulkan renderer, render passes, effect programs, SPIR-V shaders          |
 | `types/`              | Scene graph, output helpers, blur and clip state                         |
 | `util/`               | Helpers shared inside the library                                        |
 | `tests/`              | Color transform, effect program, scene ABI, and frame pacing regressions |
@@ -22,7 +22,7 @@ The root `meson.build` pulls this directory in with `subdir('umbrielfx')` and li
 meson test -C build --suite umbrielfx
 ```
 
-Renderer creation owns a DRM file descriptor, which no suite test can check without a GPU. `tests/renderer.c` builds as the `umbrielfx-renderer-test` tool for that, run by `just gpu-test`. Run it after a wlroots bump and after any change to `render/egl.c` or the `fx_renderer_create_*` entry points: it is the only check that catches a renderer that leaks the descriptor, adopts a descriptor it should have duplicated, or stops working once a sibling renderer is destroyed.
+Renderer creation owns a DRM file descriptor, which no suite test can check without a GPU. `tests/renderer.c` builds as the `umbrielfx-renderer-test` tool for that, run by `just gpu-test`. Run it after a wlroots bump and after any change to `render/vk/vk_device.c` or the `fx_renderer_create_*` entry points: it is the only check that catches a renderer that leaks the descriptor, adopts a descriptor it should have duplicated, or stops working once a sibling renderer is destroyed.
 
 ## Constraints
 

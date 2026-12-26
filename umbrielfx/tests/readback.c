@@ -1,4 +1,3 @@
-#include "render/egl.h"
 #include "render_fixture.h"
 
 #include <linux/dma-buf.h>
@@ -18,7 +17,7 @@ static bool dmabuf_sync(int fd, uint64_t flags) {
   return ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0;
 }
 
-// Reads one ARGB8888 pixel straight from the DMA-BUF memory, bypassing EGL.
+// Reads one ARGB8888 pixel straight from the DMA-BUF memory, bypassing Vulkan.
 static bool read_mapped_pixel(struct wlr_buffer* buffer, int x, int y, uint32_t* out) {
   struct wlr_dmabuf_attributes dmabuf = {0};
   if (!check(wlr_buffer_get_dmabuf(buffer, &dmabuf), "target exports a DMA-BUF")) {
@@ -108,11 +107,7 @@ static bool test_linear_target(struct fixture* fixture) {
   bool ok = render_pattern(fixture, buffer);
 
   struct fx_framebuffer* framebuffer = fx_framebuffer_get_or_create(renderer, buffer);
-  const bool expect_readback = renderer->readback_formats.len > 0;
-  ok = ok
-      && check(
-           framebuffer != NULL && framebuffer->readback == expect_readback, "readback only where EGL cannot render"
-      );
+  ok = ok && check(framebuffer != NULL && !framebuffer->readback, "Vulkan renders LINEAR buffers natively");
   // Rows in memory run top to bottom, as the cursor plane scans them out.
   ok = ok && expect_pixel(buffer, 0, 0, 0xFF0000FF);
   ok = ok && expect_pixel(buffer, TARGET_WIDTH / 2 - 1, TARGET_HEIGHT / 4 - 1, 0xFF0000FF);
@@ -207,11 +202,6 @@ static bool test_linear_shm_capture(struct fixture* fixture) {
 // must keep a natively renderable layout and never fall onto the copy path.
 static bool test_full_format_avoids_readback(struct fixture* fixture) {
   struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
-  if (renderer->readback_formats.len == 0) {
-    fprintf(stderr, "SKIP: EGL renders every ARGB8888 layout on this device\n");
-    return true;
-  }
-
   struct wlr_buffer* buffer = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TARGET_WIDTH, TARGET_HEIGHT);
   if (!check(buffer != NULL, "allocate from the full ARGB8888 render format")) {
     return false;

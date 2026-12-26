@@ -70,12 +70,6 @@ int main(void) {
     return 77;
   }
 
-  if (!fx_get_renderer(fixture.renderer)->exts.EXT_disjoint_timer_query) {
-    fprintf(stderr, "SKIP: renderer has no EXT_disjoint_timer_query\n");
-    fixture_finish(&fixture);
-    return 77;
-  }
-
   const bool ok = test_duration_after_finish(&fixture);
   fixture_finish(&fixture);
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;

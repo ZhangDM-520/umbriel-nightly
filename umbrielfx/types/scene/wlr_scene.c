@@ -2242,7 +2242,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
           || node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR)) {
     return;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
 
   pixman_region32_t render_region;
   pixman_region32_init(&render_region);
@@ -3598,7 +3598,7 @@ static bool scene_entries_classify_effects(
 // cursors are already drawn, which leaves the frame without output effects.
 static bool scene_output_render_compositions(
     struct wlr_scene_output* scene_output, const struct wlr_scene_output_state_options* options,
-    struct wlr_render_pass* render_pass, struct wlr_buffer* buffer, struct fx_gles_render_pass* fx_pass,
+    struct wlr_render_pass* render_pass, struct wlr_buffer* buffer, struct fx_render_pass* fx_pass,
     struct render_data* data, struct scene_output_effects* output_effects, bool unfiltered_pass, bool capture_exclusion,
     bool* capture_failed
 ) {
@@ -4097,13 +4097,8 @@ static bool scene_output_build_state(
   wlr_damage_ring_rotate_buffer(&scene_output->damage_ring, buffer, &render_data.damage);
   expand_damage_to_effects(scene_output, effects, output_effects, &render_data, &render_data.damage, false);
 
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(render_pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(render_pass);
   fx_pass->require_animation_success = options->require_animation_success || options->workspace_from != NULL;
-  if (fx_pass->require_animation_success) {
-    // Discard errors predating this composition; only this frame may reject it.
-    while (glGetError() != GL_NO_ERROR) {
-    }
-  }
   fx_pass->skip_optimized_no_blur = !blur_usage.has_partial_optimized;
   fx_pass->defer_scratch_retirement = defer_scratch_retirement;
   fx_pass->output_buffer->capture_sdr = options->capture_sdr && fx_pass->has_color_transform;

@@ -129,7 +129,7 @@ bool blur_samples_composition(
 // A bottom-layer blur skips live drawing and saved-pixel compensation only when the
 // optimized cache matches the active target (and its unblurred copy exists for partial strength).
 static bool blur_defers_to_optimized(
-    struct wlr_scene_blur* blur, const struct render_data* data, const struct fx_gles_render_pass* pass,
+    struct wlr_scene_blur* blur, const struct render_data* data, const struct fx_render_pass* pass,
     bool optimized_ready, bool optimized_no_blur_ready
 ) {
   if (!blur->should_only_blur_bottom_layer || !optimized_ready) {
@@ -143,7 +143,7 @@ static bool blur_defers_to_optimized(
 
 static bool scene_blur_is_live(
     struct wlr_scene* scene, struct wlr_scene_node* node, const struct render_data* data,
-    const struct fx_gles_render_pass* pass, bool optimized_ready, bool optimized_no_blur_ready,
+    const struct fx_render_pass* pass, bool optimized_ready, bool optimized_no_blur_ready,
     struct blur_data* effective, bool* used_optimized
 ) {
   struct wlr_scene_blur* blur_node = wlr_scene_blur_from_node(node);
@@ -163,7 +163,7 @@ static bool scene_blur_is_live(
 // live blur nodes whose samples reach damaged pixels. Returns whether the padding pixels must be saved and restored.
 bool scene_output_prepare_blur_damage(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state, struct wlr_buffer* buffer,
-    struct fx_gles_render_pass* fx_pass, struct render_data* data, const struct scene_blur_usage* blur_usage,
+    struct fx_render_pass* fx_pass, struct render_data* data, const struct scene_blur_usage* blur_usage,
     struct fx_offscreen_buffers* fbos, bool rebuild_optimized_blur, const struct wlr_box* rebuild_box,
     bool blur_composition
 ) {

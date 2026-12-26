@@ -107,6 +107,22 @@ static bool fixture_init(struct fixture* fixture) {
     drmFreeDevices(devices, devices_len);
   }
   if (fixture->renderer == NULL) {
+    /* Fallback for software/headless Vulkan ICDs (e.g. lavapipe) without a DRM render node. */
+    struct wlr_renderer* renderer = fx_renderer_create(fixture->backend);
+    if (renderer != NULL && renderer->features.output_color_transform) {
+      fixture->backend->buffer_caps |= WLR_BUFFER_CAP_DMABUF;
+      struct wlr_allocator* allocator = wlr_allocator_autocreate(fixture->backend, renderer);
+      if (allocator != NULL) {
+        fixture->renderer = renderer;
+        fixture->allocator = allocator;
+      } else {
+        wlr_renderer_destroy(renderer);
+      }
+    } else if (renderer != NULL) {
+      wlr_renderer_destroy(renderer);
+    }
+  }
+  if (fixture->renderer == NULL) {
     return false;
   }
 
@@ -208,31 +224,50 @@ fixture_read_pixel(struct fixture* fixture, struct wlr_buffer* buffer, int x, in
   return true;
 }
 
-// Reads one pixel of the buffer's own framebuffer with glReadPixels. Unlike
+// Reads one pixel of the buffer's own framebuffer via Vulkan readback. Unlike
 // read_buffer this never imports the buffer as a texture, so it sees the
 // display composition even while a capture substitute is valid.
 static inline bool
 fixture_read_display_pixel(struct fixture* fixture, struct wlr_buffer* buffer, int x, int y, uint8_t out[4]) {
   struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
-  struct wlr_egl_context previous;
-  if (!check(wlr_egl_make_current(renderer->egl, &previous), "display pixel readback")) {
-    return false;
-  }
-  GLuint fbo = fx_renderer_get_buffer_fbo(fixture->renderer, buffer);
-  bool ok = fbo != 0;
+  struct fx_framebuffer* fb = fx_framebuffer_get_or_create(renderer, buffer);
+  bool ok = fb != NULL;
   if (ok) {
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    uint8_t rgba[4];
-    // The pass projects with FLIPPED_180, so GL row y is buffer row y.
-    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    ok = glGetError() == GL_NO_ERROR;
-    out[0] = rgba[2];
-    out[1] = rgba[1];
-    out[2] = rgba[0];
-    out[3] = rgba[3]; // B G R A like fixture_read_pixel
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    uint8_t raw[4] = {0};
+    ok = fx_vk_image_readback(&fb->image, raw, 4, x, y, 1, 1);
+    if (ok) {
+      if (fb->image.drm_format == DRM_FORMAT_ABGR8888 || fb->image.drm_format == DRM_FORMAT_XBGR8888) {
+        out[0] = raw[2];
+        out[1] = raw[1];
+        out[2] = raw[0];
+        out[3] = raw[3];
+      } else if (fb->image.drm_format == DRM_FORMAT_XBGR2101010 || fb->image.drm_format == DRM_FORMAT_ABGR2101010) {
+        uint32_t px;
+        memcpy(&px, raw, 4);
+        uint32_t r = px & 0x3ffU;
+        uint32_t g = (px >> 10) & 0x3ffU;
+        uint32_t b = (px >> 20) & 0x3ffU;
+        uint32_t a = fb->image.drm_format == DRM_FORMAT_XBGR2101010 ? 3U : ((px >> 30) & 0x3U);
+        out[0] = (uint8_t)((b * 255U + 511U) / 1023U);
+        out[1] = (uint8_t)((g * 255U + 511U) / 1023U);
+        out[2] = (uint8_t)((r * 255U + 511U) / 1023U);
+        out[3] = (uint8_t)(a * 85U);
+      } else if (fb->image.drm_format == DRM_FORMAT_XRGB2101010 || fb->image.drm_format == DRM_FORMAT_ARGB2101010) {
+        uint32_t px;
+        memcpy(&px, raw, 4);
+        uint32_t b = px & 0x3ffU;
+        uint32_t g = (px >> 10) & 0x3ffU;
+        uint32_t r = (px >> 20) & 0x3ffU;
+        uint32_t a = fb->image.drm_format == DRM_FORMAT_XRGB2101010 ? 3U : ((px >> 30) & 0x3U);
+        out[0] = (uint8_t)((b * 255U + 511U) / 1023U);
+        out[1] = (uint8_t)((g * 255U + 511U) / 1023U);
+        out[2] = (uint8_t)((r * 255U + 511U) / 1023U);
+        out[3] = (uint8_t)(a * 85U);
+      } else {
+        memcpy(out, raw, 4);
+      }
+    }
   }
-  wlr_egl_restore_context(&previous);
   return check(ok, "display pixel readback");
 }
 #endif

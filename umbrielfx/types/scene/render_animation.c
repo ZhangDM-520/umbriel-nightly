@@ -60,7 +60,7 @@ static int round_capture_extent(int extent) { return (extent + 127) / 128 * 128;
 static struct wlr_box animation_capture_box(
     const struct render_data* data, struct scene_animation* animation, struct wlr_box box, bool shadow
 ) {
-  const struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  const struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   const int target_w = pass->buffer->buffer->width, target_h = pass->buffer->buffer->height;
   const struct wlr_box target = {.width = target_w, .height = target_h};
   struct wlr_box clipped;
@@ -114,7 +114,7 @@ static bool shadow_capture_reusable(
     const struct render_data* data, int shadow_index, struct wlr_scene_node* source, struct wlr_scene_node* outer_stop,
     int high, int low
 ) {
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (high >= shadow_index || (outer_stop != NULL && !node_belongs_to(source, outer_stop))) {
     return false;
   }
@@ -190,7 +190,7 @@ static bool drag_offscreen_capture_box(
   if (data->full_capture || animation->shaders[FX_SLOT_DRAG] == NULL) {
     return false;
   }
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   const int own_non_drag = animation_expand_excluding(animation, FX_SLOT_DRAG);
   const int subtree_expand = scene_subtree_effect_expand(animation->node);
   const int undeformed_expand = own_non_drag > subtree_expand ? own_non_drag : subtree_expand;
@@ -206,7 +206,7 @@ static bool drag_offscreen_capture_box(
 }
 
 bool blur_node_in_suboutput_capture(
-    struct wlr_scene_node* node, const struct render_data* data, const struct fx_gles_render_pass* pass
+    struct wlr_scene_node* node, const struct render_data* data, const struct fx_render_pass* pass
 ) {
   if (data->effects == NULL) {
     return false;
@@ -249,7 +249,7 @@ static bool render_animation_shadow(
   if (shadow == NULL || shadow->source == NULL || data->shadow_capture) {
     return false;
   }
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct wlr_scene_node* source = shadow->source;
   struct wlr_scene_node* stop = source->parent != NULL ? &source->parent->node : NULL;
   // Ancestor (workspace/overview) shaders already enclose both window and
@@ -538,7 +538,7 @@ static bool border_effect_result_matches(
   if (!border_effect_light(animation, data, &light)) {
     return false;
   }
-  const struct fx_gles_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
+  const struct fx_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
   return fx_effect_cache_matches(
       &animation->histories[FX_SLOT_BORDER_EFFECT], data->output->output,
       animation->shaders[FX_SLOT_BORDER_EFFECT]->renderer, data->effect_capture ? 1 : 0, key, light, pass
@@ -554,7 +554,7 @@ static bool border_effect_result_matches(
 static bool border_effect_kept(struct scene_animation* animation, const struct render_data* data) {
   struct fx_effect_cache_key key;
   struct wlr_box box;
-  const struct fx_gles_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
+  const struct fx_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
   return (pass == NULL || pass->animation_depth == kept_border_effect_depth(data))
       && border_effect_cache_key(animation, data, &key, &box)
       && border_effect_result_matches(animation, data, &key);
@@ -605,7 +605,7 @@ static bool kept_result_complete(
     const struct render_data* data, const struct fx_effect_cache_key* key, const struct wlr_box* box,
     const pixman_region32_t* clip, const pixman_region32_t* ancestor_clip, const struct wlr_box* output_box
 ) {
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct wlr_box drawn = fx_effect_composite_drawn_box(box, &key->logical_box, key->expand);
   pixman_region32_t missing;
   pixman_region32_init_rect(&missing, drawn.x, drawn.y, drawn.width, drawn.height);
@@ -684,7 +684,7 @@ static void render_in_place_slots(
   if ((data->effect_capture && !data->include_capture_effects) || !animation->in_place) {
     return;
   }
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   float corners[4];
   const float* corner_radius = NULL;
   struct wlr_box shape_box = *box;
@@ -795,7 +795,7 @@ static void scene_output_damage_box_quiet(struct wlr_scene_output* scene_output,
 void render_animated_range(
     struct render_list_entry* entries, int high, int low, struct wlr_scene_node* stop, const struct render_data* data
 ) {
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct shadow_cached_capture cached = {0};
   for (int i = high; i >= low;) {
     if (excluded_from_backdrop(entries[i].node, data->backdrop_group)
@@ -1320,7 +1320,7 @@ void render_workspace_scene(const struct wlr_scene_output_state_options* options
     render_animated_range(data->entries, data->entry_count - 1, 0, NULL, data);
     return;
   }
-  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct fx_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct scene_animation* from = scene_animation_get(options->workspace_from);
   struct scene_animation* to = options->workspace_to != NULL ? scene_animation_get(options->workspace_to) : from;
   if (from == NULL || to == NULL || from->isolation_group == NULL || to->isolation_group == NULL) {

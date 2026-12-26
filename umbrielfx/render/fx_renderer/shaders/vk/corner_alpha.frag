@@ -1,4 +1,4 @@
-// Appended after corner_shape.glsl.
+// Included after corner_shape.glsl.
 float rounded_rect_distance(
     vec2 size, vec2 position, float radius_tl, float radius_tr, float radius_bl, float radius_br
 ) {

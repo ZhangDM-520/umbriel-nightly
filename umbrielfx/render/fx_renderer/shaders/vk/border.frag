@@ -1,32 +1,34 @@
-#extension GL_OES_standard_derivatives : enable
+#version 450
+#extension GL_GOOGLE_include_directive : require
 
-precision highp float;
+layout(location = 0) in vec2 v_texcoord;
+layout(location = 0) out vec4 out_color;
 
-varying vec4 v_color;
-varying vec2 v_texcoord;
+layout(set = 0, binding = 1, std140) uniform FragUBO {
+  vec4 color;
+  vec4 inner_color;
+  vec2 clip_size;
+  vec2 clip_position;
+  float inner_radius_top_left;
+  float inner_radius_top_right;
+  float inner_radius_bottom_left;
+  float inner_radius_bottom_right;
+  float seam_radius_top_left;
+  float seam_radius_top_right;
+  float seam_radius_bottom_left;
+  float seam_radius_bottom_right;
+  float outer_radius_top_left;
+  float outer_radius_top_right;
+  float outer_radius_bottom_left;
+  float outer_radius_bottom_right;
+  float inner_width;
+  float outer_width;
+  int umbriel_corner_shape;
+  int _pad0;
+};
 
-uniform vec2 clip_size;
-uniform vec2 clip_position;
-uniform float inner_radius_top_left;
-uniform float inner_radius_top_right;
-uniform float inner_radius_bottom_left;
-uniform float inner_radius_bottom_right;
-uniform float seam_radius_top_left;
-uniform float seam_radius_top_right;
-uniform float seam_radius_bottom_left;
-uniform float seam_radius_bottom_right;
-uniform float outer_radius_top_left;
-uniform float outer_radius_top_right;
-uniform float outer_radius_bottom_left;
-uniform float outer_radius_bottom_right;
-
-uniform float inner_width;
-uniform float outer_width;
-uniform vec4 inner_color;
-
-float rounded_rect_distance(
-    vec2 size, vec2 position, float radius_tl, float radius_tr, float radius_bl, float radius_br
-);
+#include "corner_shape.glsl"
+#include "corner_alpha.frag"
 
 float antialias_width(float distance) {
   vec2 gradient = vec2(dFdx(distance), dFdy(distance));
@@ -62,6 +64,6 @@ void main() {
   if (outer_width > 0.0) {
     outer_mix = inner_width > 0.0 ? smoothstep(-seam_antialias, seam_antialias, seam_distance) : 1.0;
   }
-  vec4 color = mix(inner_color, v_color, outer_mix);
-  gl_FragColor = color * min(inner_coverage, outer_coverage);
+  vec4 final_color = mix(inner_color, color, outer_mix);
+  out_color = final_color * min(inner_coverage, outer_coverage);
 }

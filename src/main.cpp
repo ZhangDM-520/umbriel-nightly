@@ -721,6 +721,15 @@ int main(int argc, char** argv) {
       || std::getenv("WAYLAND_SOCKET") != nullptr
       || std::getenv("DISPLAY") != nullptr;
 
+  // Block SIGINT and SIGTERM at process startup so any worker threads spawned
+  // during config/server/renderer initialization inherit the blocked mask and
+  // never terminate the process before the event loop's signalfd handles them.
+  sigset_t terminateSignals;
+  sigemptyset(&terminateSignals);
+  sigaddset(&terminateSignals, SIGINT);
+  sigaddset(&terminateSignals, SIGTERM);
+  pthread_sigmask(SIG_BLOCK, &terminateSignals, nullptr);
+
   try {
     kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
     umbriel::setNestedSession(nested);
@@ -730,7 +739,7 @@ int main(int argc, char** argv) {
     }
     umbriel::Server server;
 
-    // SIGINT and SIGTERM are handled on the event loop by the server itself.
+    // SIGINT and SIGTERM are blocked above and handled on the event loop by the server itself.
     // Exited children are reaped by a SIGCHLD handler. Every fork in Server
     // restores the default before exec.
     umbriel::installChildReaper();

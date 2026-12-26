@@ -1,8 +1,9 @@
 // Corner curve shared by every rounded shader, effect programs included, so every name carries the umbriel_ prefix.
-// UMBRIEL_SMOOTH_CORNER_EXTENT is defined by the C side (corner_shape.h).
+// Expects `int umbriel_corner_shape;` in FragUBO (0 = smooth corners, 1 = plain circular arcs).
 
-// 0 draws smooth corners, 1 plain circular arcs.
-uniform int umbriel_corner_shape;
+#ifndef UMBRIEL_SMOOTH_CORNER_EXTENT
+#define UMBRIEL_SMOOTH_CORNER_EXTENT 1.8409
+#endif
 
 // Smooth corners transition from an L4 superellipse (p = 4) to a circular arc (p = 2) as r grows from a quarter to
 // half of the shorter side, preserving G2 continuity for every p > 2 while keeping circles and pills circular.

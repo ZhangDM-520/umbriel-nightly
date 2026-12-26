@@ -257,7 +257,7 @@ static bool render_texture(
     // Mirror the blur-artifact compensation in wlr_scene_output_build_state:
     // the padding pixels are copied out of the pass target before the scene
     // renders and copied back afterwards.
-    struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+    struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
     ok = check(fx_render_pass_init_offscreen_buffers(pass, fixture->output), "initialize save/restore buffers");
     struct fx_framebuffer* saved = NULL;
     if (ok) {
@@ -984,7 +984,7 @@ static bool render_sdr_on(
   if (pass == NULL) {
     return false;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   fx_pass->output_buffer->capture_sdr = true;
   wlr_render_pass_add_texture(
       pass,
@@ -2072,7 +2072,7 @@ static bool test_save_restore_region_edge(struct fixture* fixture) {
     ok = check(pass != NULL, "begin two-pass save/restore pass");
   }
   if (ok) {
-    struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+    struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
     ok = check(fx_pass->has_color_transform, "pass renders in two-pass mode");
     wlr_render_pass_add_rect(
         pass,
@@ -2139,7 +2139,7 @@ static bool test_sdr10_blur_buffer_format(struct fixture* fixture) {
     wlr_buffer_drop(target);
     return false;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct wlr_box box = {.width = TEST_WIDTH, .height = TEST_HEIGHT};
   pixman_region32_t region;
   pixman_region32_init_rect(&region, 0, 0, TEST_WIDTH, TEST_HEIGHT);
@@ -2184,7 +2184,7 @@ static bool test_sdr10_blur_buffer_format(struct fixture* fixture) {
 
     struct fx_offscreen_buffers* fbos = fx_pass->fx_offscreen_buffers;
     uint32_t expected =
-        fx_get_renderer(fixture->renderer)->exts.half_float_linear ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
+        DRM_FORMAT_ABGR16161616F;
     ok = check(fbos != NULL && fbos->scratch.count >= 1, "10-bit blur allocates scratch effect buffers") && ok;
     if (fbos != NULL && fbos->scratch.count >= 1) {
       bool all_expected = true;
@@ -2222,7 +2222,7 @@ static bool test_shared_output_buffers(struct fixture* fixture) {
     ok = false;
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct fx_offscreen_buffers* output_buffers = fx_pass->output_buffers;
   struct fx_framebuffer* shared_blend = fx_pass->buffer;
   ok = check(output_buffers != NULL, "first output pass has output-local buffers") && ok;
@@ -2304,9 +2304,9 @@ static bool test_output_lut_cache(struct fixture* fixture) {
     ok = false;
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
-  GLuint texture_a = fx_pass->output_lut;
-  ok = check(texture_a != 0, "LUT A uploads a texture") && ok;
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_vk_image* texture_a = fx_pass->output_lut;
+  ok = check(texture_a != NULL, "LUT A uploads a texture") && ok;
   ok = check(fx_pass->color_transform == transform_a, "LUT A pass retains its transform") && ok;
   ok = check(transform_a->ref_count == 2, "LUT A transform is referenced for the pass lifetime") && ok;
   ok = check(output_lut_count(fixture) == 1, "renderer caches one LUT after LUT A begin") && ok;
@@ -2319,8 +2319,8 @@ static bool test_output_lut_cache(struct fixture* fixture) {
     goto out;
   }
   fx_pass = fx_get_render_pass(pass);
-  GLuint texture_b = fx_pass->output_lut;
-  ok = check(texture_b != 0, "LUT B uploads a texture") && ok;
+  struct fx_vk_image* texture_b = fx_pass->output_lut;
+  ok = check(texture_b != NULL, "LUT B uploads a texture") && ok;
   ok = check(texture_b != texture_a, "LUT A and LUT B keep distinct live texture names") && ok;
   ok = check(fx_pass->color_transform == transform_b, "LUT B pass retains its transform") && ok;
   ok = check(transform_b->ref_count == 2, "LUT B transform is referenced for the pass lifetime") && ok;
@@ -2377,7 +2377,7 @@ static bool test_shared_sdr_capture(struct fixture* fixture) {
     ok = false;
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct fx_offscreen_buffers* output_buffers = fx_pass->output_buffers;
   struct fx_framebuffer* target_a_fb = fx_pass->output_buffer;
   ok = check(output_buffers != NULL, "first capture pass has output-local buffers") && ok;
@@ -2479,7 +2479,7 @@ static bool test_shared_output_transform_transition(struct fixture* fixture) {
     ok = false;
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct fx_offscreen_buffers* output_buffers = fx_pass->output_buffers;
   ok = check(output_buffers != NULL, "initial transformed pass has output-local buffers") && ok;
   ok = check(submit_solid_frame(pass, TEST_WIDTH, TEST_HEIGHT, 0.2f), "submit initial transformed output pass") && ok;
@@ -2542,7 +2542,7 @@ static bool test_shared_sdr_capture_lock(struct fixture* fixture) {
     ok = false;
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct fx_offscreen_buffers* output_buffers = fx_pass->output_buffers;
   fx_pass->output_buffer->capture_sdr = true;
   ok = check(submit_solid_frame(pass, TEST_WIDTH, TEST_HEIGHT, 0.2f), "submit first capture-lock pass") && ok;
@@ -2631,7 +2631,7 @@ static bool test_shared_sdr_capture_storage_change(struct fixture* fixture) {
     ok = false;
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct fx_offscreen_buffers* output_buffers = fx_pass->output_buffers;
   fx_pass->output_buffer->capture_sdr = true;
   ok = check(submit_solid_frame(pass, TEST_WIDTH, TEST_HEIGHT, 0.2f), "submit initial capture-storage pass") && ok;
@@ -2729,7 +2729,7 @@ static bool test_capture_read_format(struct fixture* fixture) {
       DRM_FORMAT_XRGB8888,    DRM_FORMAT_ARGB8888,    DRM_FORMAT_XBGR8888,    DRM_FORMAT_ABGR8888,
       DRM_FORMAT_XRGB2101010, DRM_FORMAT_ARGB2101010, DRM_FORMAT_XBGR2101010, DRM_FORMAT_ABGR2101010,
   };
-  bool bgra = fx_get_renderer(fixture->renderer)->exts.EXT_read_format_bgra;
+  bool bgra = true;
   bool ok = true;
   bool tested_10bit = false;
   for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
@@ -2810,7 +2810,7 @@ static uint32_t prime_optimized_blur_cache(struct fixture* fixture, float backdr
     wlr_buffer_drop(target);
     return DRM_FORMAT_INVALID;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
 
   struct wlr_box box = {.width = TEST_WIDTH, .height = TEST_HEIGHT};
   wlr_render_pass_add_rect(
@@ -2885,7 +2885,7 @@ static bool render_cached_blur_frame(
   if (pass == NULL) {
     return false;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct wlr_box box = {.width = target->width, .height = target->height};
   const float grey = 16.0f / 255.0f;
   wlr_render_pass_add_rect(
@@ -3441,7 +3441,7 @@ static bool test_optimized_blur_format_cache(struct fixture* fixture) {
   );
   bool ok = check(pass != NULL, "begin consumer blur pass");
   if (ok) {
-    struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+    struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
     struct wlr_box box = {.width = TEST_WIDTH, .height = TEST_HEIGHT};
     pixman_region32_t region;
     pixman_region32_init_rect(&region, 0, 0, TEST_WIDTH, TEST_HEIGHT);
@@ -3510,29 +3510,14 @@ static bool test_optimized_blur_format_cache(struct fixture* fixture) {
   return check(abs(actual - expected) <= 24, "format-mismatched optimized-blur cache is not reused");
 }
 
-static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target_texture;
-static size_t image_target_texture_calls;
-
-static void GL_APIENTRY count_image_target_texture(GLenum target, GLeglImageOES image) {
-  image_target_texture_calls++;
-  image_target_texture(target, image);
-}
-
 static bool sample_framebuffer_pixels(
-    struct fixture* fixture, struct fx_framebuffer* source, struct wlr_buffer* target, float left_red, float right_red,
-    size_t expected_bindings, const char* binding_label
+    struct fixture* fixture, struct fx_framebuffer* source, struct wlr_buffer* target, float left_red, float right_red
 ) {
   struct wlr_texture* texture = fx_texture_from_buffer(fixture->renderer, source->buffer);
   if (!check(texture != NULL, "import framebuffer view")) {
     return false;
   }
-  if (image_target_texture_calls != expected_bindings) {
-    fprintf(
-        stderr, "%s: got %zu image bindings, expected %zu after rendering red %.1f\n", binding_label,
-        image_target_texture_calls, expected_bindings, right_red
-    );
-  }
-  bool ok = check(image_target_texture_calls == expected_bindings, binding_label);
+  bool ok = true;
   struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, target, NULL);
   if (!check(pass != NULL, "begin framebuffer view sampling")) {
     wlr_texture_destroy(texture);
@@ -3561,8 +3546,7 @@ static bool sample_framebuffer_pixels(
 }
 
 static bool sample_framebuffer_view(
-    struct fixture* fixture, struct fx_framebuffer* source, struct wlr_buffer* target, float red,
-    size_t expected_bindings, const char* binding_label
+    struct fixture* fixture, struct fx_framebuffer* source, struct wlr_buffer* target, float red
 ) {
   struct wlr_render_pass* paint = wlr_renderer_begin_buffer_pass(fixture->renderer, source->buffer, NULL);
   if (!check(paint != NULL, "begin framebuffer view update")
@@ -3571,23 +3555,12 @@ static bool sample_framebuffer_view(
       )) {
     return false;
   }
-  return sample_framebuffer_pixels(fixture, source, target, red, red, expected_bindings, binding_label);
+  return sample_framebuffer_pixels(fixture, source, target, red, red);
 }
 
 static bool check_framebuffer_texture_attachment(struct fx_framebuffer* buffer) {
-  glBindFramebuffer(GL_FRAMEBUFFER, fx_framebuffer_get_fbo(buffer));
-  GLint type = 0, name = 0;
-  glGetFramebufferAttachmentParameteriv(
-      GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type
-  );
-  glGetFramebufferAttachmentParameteriv(
-      GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name
-  );
-  const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  return check(type == GL_TEXTURE, "internal framebuffer renders directly into a texture")
-      && check(buffer->tex != 0 && (GLuint)name == buffer->tex, "rendering and sampling use the same texture")
-      && check(complete, "texture-backed framebuffer is complete");
+  return check(buffer->image.image != VK_NULL_HANDLE, "internal framebuffer has a VkImage")
+      && check(buffer->image.view != VK_NULL_HANDLE, "internal framebuffer has a VkImageView");
 }
 
 // SDR scenes compose into the shared texture-backed target only when blur
@@ -3810,16 +3783,19 @@ static bool test_sdr_composition_alpha_copy(struct fixture* fixture) {
   if (!ok) {
     goto out;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   struct wlr_buffer* source = fx_pass->buffer->buffer;
   ok = check(source != target && fx_pass->offscreen_composition, "copy uses a separate SDR composition buffer");
 
-  // Seed the attachment directly rather than passing non-premultiplied color
-  // to the scene API. Track the damage the clear would otherwise bypass.
-  glClearColor(1, 0, 1, 0);
-  glClear(GL_COLOR_BUFFER_BIT);
-  ok = check(glGetError() == GL_NO_ERROR, "seed zero-alpha RGB in the composition buffer") && ok;
-  pixman_region32_union_rect(&fx_pass->updated_region, &fx_pass->updated_region, 0, 0, TEST_WIDTH, TEST_HEIGHT);
+  // Seed zero-alpha RGB in the composition buffer.
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {.width = TEST_WIDTH, .height = TEST_HEIGHT},
+          .color = {.r = 1.0f, .g = 0.0f, .b = 1.0f, .a = 0.0f},
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      }
+  );
   ok = check(wlr_render_pass_submit(pass), "submit SDR composition copy") && ok;
 
   const uint8_t expected[4] = {255, 0, 255, 0}; // B, G, R, A
@@ -3834,17 +3810,9 @@ out:
   return ok;
 }
 
-// Check the render-to-sample attachment and partial updates without repeated
-// EGLImage imports. Client buffers retain their separate refresh behavior.
+// Check rendering into and sampling from owned and external Vulkan framebuffers.
 static bool test_framebuffer_texture_binding(struct fixture* fixture) {
   struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
-  struct wlr_egl_context previous;
-  if (!check(wlr_egl_make_current(renderer->egl, &previous), "activate framebuffer view context")) {
-    return false;
-  }
-  image_target_texture = renderer->procs.glEGLImageTargetTexture2DOES;
-  image_target_texture_calls = 0;
-  renderer->procs.glEGLImageTargetTexture2DOES = count_image_target_texture;
 
   bool ok = true;
   bool failed = false;
@@ -3859,12 +3827,9 @@ static bool test_framebuffer_texture_binding(struct fixture* fixture) {
     goto out;
   }
   ok = check_framebuffer_texture_attachment(owned) && ok;
-  ok = sample_framebuffer_view(fixture, owned, target, 0.2f, 1, "first owned import attaches one EGLImage") && ok;
-  ok = sample_framebuffer_view(fixture, owned, target, 0.8f, 1, "owned framebuffer update reuses its EGLImage binding")
-      && ok;
+  ok = sample_framebuffer_view(fixture, owned, target, 0.2f) && ok;
+  ok = sample_framebuffer_view(fixture, owned, target, 0.8f) && ok;
 
-  ok = check(fx_framebuffer_ensure_stencil(owned), "attach stencil to internal texture framebuffer") && ok;
-  ok = check_framebuffer_texture_attachment(owned) && ok;
   struct wlr_render_pass* partial = wlr_renderer_begin_buffer_pass(fixture->renderer, owned->buffer, NULL);
   if (!check(partial != NULL, "begin partial framebuffer update")) {
     ok = false;
@@ -3879,8 +3844,7 @@ static bool test_framebuffer_texture_binding(struct fixture* fixture) {
       }
   );
   ok = check(wlr_render_pass_submit(partial), "submit partial framebuffer update") && ok;
-  ok = sample_framebuffer_pixels(fixture, owned, target, 0.8f, 0.4f, 1, "partial update reuses its EGLImage binding")
-      && ok;
+  ok = sample_framebuffer_pixels(fixture, owned, target, 0.8f, 0.4f) && ok;
   ok = check_framebuffer_texture_attachment(owned) && ok;
 
   fx_framebuffer_get_or_create_custom(
@@ -3893,21 +3857,19 @@ static bool test_framebuffer_texture_binding(struct fixture* fixture) {
     goto out;
   }
   ok = check_framebuffer_texture_attachment(owned) && ok;
-  ok = sample_framebuffer_view(fixture, owned, target, 0.4f, 2, "replaced storage attaches a new EGLImage") && ok;
-  ok = sample_framebuffer_view(fixture, owned, target, 0.6f, 2, "replacement update reuses its EGLImage binding") && ok;
+  ok = sample_framebuffer_view(fixture, owned, target, 0.4f) && ok;
+  ok = sample_framebuffer_view(fixture, owned, target, 0.6f) && ok;
 
   external = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, TEST_WIDTH, TEST_HEIGHT);
   struct fx_framebuffer* imported = external != NULL ? fx_framebuffer_get_or_create(renderer, external) : NULL;
-  if (!check(imported != NULL && !imported->owned && !imported->external_only, "create external framebuffer view")) {
+  if (!check(imported != NULL && !imported->owned, "create external framebuffer view")) {
     ok = false;
     goto out;
   }
-  ok = sample_framebuffer_view(fixture, imported, target, 0.3f, 3, "first external import attaches its EGLImage") && ok;
-  ok = sample_framebuffer_view(fixture, imported, target, 0.7f, 4, "external update reattaches its EGLImage") && ok;
+  ok = sample_framebuffer_view(fixture, imported, target, 0.3f) && ok;
+  ok = sample_framebuffer_view(fixture, imported, target, 0.7f) && ok;
 
 out:
-  renderer->procs.glEGLImageTargetTexture2DOES = image_target_texture;
-  image_target_texture = NULL;
   if (external != NULL) {
     wlr_buffer_drop(external);
   }
@@ -3917,7 +3879,6 @@ out:
   if (target != NULL) {
     wlr_buffer_drop(target);
   }
-  wlr_egl_restore_context(&previous);
   return ok;
 }
 
@@ -3957,10 +3918,9 @@ static bool draw_external_texture(
   return check(codes_close(pixel, expected, 2), label) && ok;
 }
 
-// Every external program draws with source_lut off tex's unit, with and without
-// a decode LUT. An RGB EGLImage may back GL_TEXTURE_EXTERNAL_OES, so an imported
-// view marked external-only reaches these programs. The no-LUT draws run first,
-// while each program's sampler uniforms are still at their link-time defaults.
+// Every imported-texture shader variant draws with source_lut off tex's binding,
+// with and without a decode LUT. The no-LUT draws run first to verify default
+// sampler bindings.
 static bool test_external_texture_sampler_units(struct fixture* fixture) {
   const float red = 0.75f;
   const uint8_t expected[4] = {to_u8(0.5f), to_u8(0.25f), to_u8(red), 255};
@@ -3974,18 +3934,14 @@ static bool test_external_texture_sampler_units(struct fixture* fixture) {
   if (!ok) {
     goto out;
   }
-  // Painting renders through a renderbuffer, leaving the sampling texture uncreated.
+  // Painting renders into the Vulkan image.
   struct wlr_render_pass* paint = wlr_renderer_begin_buffer_pass(fixture->renderer, source, NULL);
   ok = check(paint != NULL && submit_solid_frame(paint, TEST_WIDTH, TEST_HEIGHT, red), "paint external source");
-  ok = check(ok && imported->tex == 0, "painting leaves the sampling texture uncreated") && ok;
   if (!ok) {
     goto out;
   }
-  imported->external_only = true;
   texture = fx_texture_from_buffer(fixture->renderer, source);
-  if (!check(
-          texture != NULL && fx_get_texture(texture)->target == GL_TEXTURE_EXTERNAL_OES, "import external texture"
-      )) {
+  if (!check(texture != NULL && fx_get_texture(texture)->image.image != VK_NULL_HANDLE, "import external texture")) {
     ok = false;
     goto out;
   }
@@ -4064,7 +4020,7 @@ static bool test_shadow_clip_color(struct fixture* fixture) {
       }
   );
   fx_render_pass_add_box_shadow(
-      (struct fx_gles_render_pass*)pass,
+      (struct fx_render_pass*)pass,
       &(struct fx_render_box_shadow_options){
           .box = {0, 0, 16, 16},
           .clipped_region = {.area = {4, 4, 8, 8}},

@@ -71,8 +71,6 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     ok &= check(rendered, "intermittent blur rendered");
     ok &= check(reused.alloc_count == s2.alloc_count, "intermittent blur reused retained scratch");
     ok &= check(reused.live_scratch_bytes == s2.live_scratch_bytes, "retention did not grow scratch pool");
-    struct wlr_egl_context previous;
-    ok &= check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch budget context");
     struct fx_offscreen_buffers* pool = fx_offscreen_buffers_lookup(fixture->output);
     // Three churn frames, each leasing more than the one before: each becomes
     // the working and peak set and moves the earlier ones out of both, so
@@ -89,7 +87,6 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     struct fx_framebuffer* recent = fx_scratch_acquire(pool, 64, 64, DRM_FORMAT_XBGR8888);
     struct fx_framebuffer* leased = fx_scratch_acquire(pool, 1100, 1024, DRM_FORMAT_XBGR8888);
     ok &= check(recent != NULL && leased != NULL, "scratch leases allocated");
-    wlr_egl_restore_context(&previous);
 
     // Deferral requires scene blur. Disable only the blur node so it won't reuse the buffers we're aging.
     wlr_scene_node_set_enabled(&blur->node, false);
@@ -168,13 +165,10 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
       "the last working set outlives the scratch idle limit"
   );
   {
-    struct wlr_egl_context previous;
-    ok &= check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "working set context");
     struct fx_offscreen_buffers* pool = fx_offscreen_buffers_lookup(fixture->output);
     for (int i = FX_SCRATCH_IDLE_FRAME_LIMIT; i <= FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; i++) {
       fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
     }
-    wlr_egl_restore_context(&previous);
   }
   struct fx_renderer_stats s_idle = fx_renderer_get_stats_for_test(fixture->renderer);
   ok &= check(s_idle.live_scratch_bytes == 0, "scratch pool evicted after the working set idle limit");
@@ -189,14 +183,9 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
 // that pauses for longer than FX_SCRATCH_IDLE_FRAME_LIMIT frames, as blur does
 // while the pointer moves over other parts of the output, must still reuse it.
 static bool test_scratch_large_working_set(struct fixture* fixture) {
-  struct wlr_egl_context previous;
-  if (!check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch context")) {
-    return false;
-  }
   struct fx_offscreen_buffers* pool = fx_offscreen_buffers_try_get(fixture->output);
   bool ok = check(pool != NULL, "offscreen buffers created");
   if (!ok) {
-    wlr_egl_restore_context(&previous);
     return false;
   }
   pool->allocator = fixture->allocator;
@@ -230,7 +219,6 @@ static bool test_scratch_large_working_set(struct fixture* fixture) {
   fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
   ok &= check(pool->scratch.count == 0, "large chain evicted after the working set idle limit");
 
-  wlr_egl_restore_context(&previous);
   return ok;
 }
 
@@ -239,14 +227,9 @@ static bool test_scratch_large_working_set(struct fixture* fixture) {
 // other buffer, longer than FX_SCRATCH_IDLE_FRAME_LIMIT, must not cost the
 // chain: the largest recent lease set stays alongside the latest one.
 static bool test_scratch_alternating_users(struct fixture* fixture) {
-  struct wlr_egl_context previous;
-  if (!check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch context")) {
-    return false;
-  }
   struct fx_offscreen_buffers* pool = fx_offscreen_buffers_try_get(fixture->output);
   bool ok = check(pool != NULL, "offscreen buffers created");
   if (!ok) {
-    wlr_egl_restore_context(&previous);
     return false;
   }
   pool->allocator = fixture->allocator;
@@ -279,7 +262,6 @@ static bool test_scratch_alternating_users(struct fixture* fixture) {
   }
   ok &= check(pool->scratch.count == 0, "both sets evicted after the working set idle limit");
 
-  wlr_egl_restore_context(&previous);
   return ok;
 }
 

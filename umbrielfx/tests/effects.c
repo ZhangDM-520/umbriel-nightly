@@ -76,7 +76,7 @@ static bool render_animation(
     wlr_buffer_drop(target);
     return false;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   bool ok = check(fx_render_pass_init_offscreen_buffers(pass, fixture->output), "offscreen buffers");
   ok &= check(fx_render_pass_begin_animation(fx_pass), "capture begins");
   const struct wlr_box box = {.x = 4, .y = 4, .width = 8, .height = 8};
@@ -311,7 +311,7 @@ static bool test_uniforms(struct fixture* fixture) {
     if (strcmp(long_name->uniforms[i].name, "abcdefghijklmnopqrstuvwxyz01234") == 0) {
       name_matches++;
       ok &= check(
-          long_name->uniforms[i].type == GL_FLOAT,
+          long_name->uniforms[i].type == FX_UNIFORM_FLOAT,
           "the cached entry for the 31-character name keeps its declared float type"
       );
     }
@@ -364,14 +364,12 @@ static bool test_uniforms(struct fixture* fixture) {
   ok &= render_animation(fixture, bounded, &too_many_floats, 0, pixel)
       && check(pixel[2] > 250 && pixel[1] < 5, "a float entry past FX_UNIFORM_FLOATS_MAX is rejected");
   // Dedicated arrays share the same checks without enlarging every fx_uniform.
-  struct wlr_egl_context previous;
-  struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
-  if (check(wlr_egl_make_current(renderer->egl, &previous), "external uniform context")) {
+  const struct fx_effect_uniform* tints = fx_effect_shader_uniform(bounded, "tints");
+  if (check(tints != NULL, "tints uniform present")) {
     float values[9][4] = {{0.0f, 1.0f, 0.0f, 1.0f}};
     float actual[4] = {0};
-    glUseProgram(bounded->program);
     fx_effect_shader_bind_uniform_data(bounded, "tints", FX_UNIFORM_VEC4, 9, values, sizeof(values));
-    glGetUniformfv(bounded->program, glGetUniformLocation(bounded->program, "tints[0]"), actual);
+    memcpy(actual, bounded->ubo_data + tints->offset, sizeof(actual));
     ok &= check(
         actual[1] == 1.0f && actual[0] == 0.0f,
         "external array larger than inline storage binds and clamps to active size"
@@ -383,12 +381,11 @@ static bool test_uniforms(struct fixture* fixture) {
     );
     fx_effect_shader_bind_uniform_data(bounded, "tints", FX_UNIFORM_VEC4, 1, NULL, sizeof(values));
     fx_effect_shader_bind_uniform_data(bounded, "tints", FX_UNIFORM_VEC3, 1, values, sizeof(values));
-    glGetUniformfv(bounded->program, glGetUniformLocation(bounded->program, "tints[0]"), actual);
+    memcpy(actual, bounded->ubo_data + tints->offset, sizeof(actual));
     ok &= check(
         actual[1] == 1.0f && actual[0] == 0.0f,
         "short storage, null data and wrong external types preserve the previous binding"
     );
-    wlr_egl_restore_context(&previous);
   } else {
     ok = false;
   }
@@ -407,7 +404,7 @@ static bool render_expand(
   if (!check(pass != NULL, "pass")) {
     return false;
   }
-  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
   wlr_render_pass_add_rect(
       pass,
       &(struct wlr_render_rect_options){
@@ -498,10 +495,13 @@ static bool test_expand(struct fixture* fixture) {
 }
 
 static bool test_renderer_destroy(struct fixture* fixture) {
-  int fd = fcntl(fixture->drm_fd, F_DUPFD_CLOEXEC, 0);
-  struct wlr_renderer* renderer = fx_renderer_create_with_drm_fd(fd);
+  int fd = fixture->drm_fd >= 0 ? fcntl(fixture->drm_fd, F_DUPFD_CLOEXEC, 0) : -1;
+  struct wlr_renderer* renderer =
+      fd >= 0 ? fx_renderer_create_with_drm_fd(fd) : fx_renderer_create(fixture->backend);
   if (!check(renderer != NULL, "second renderer")) {
-    close(fd);
+    if (fd >= 0) {
+      close(fd);
+    }
     return false;
   }
   struct fx_effect_shader* shader =

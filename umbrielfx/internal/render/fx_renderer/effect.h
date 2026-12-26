@@ -1,31 +1,43 @@
 #ifndef FX_EFFECT_PRIVATE_H
 #define FX_EFFECT_PRIVATE_H
 
-#include <GLES2/gl2.h>
+#include "render/vk/vk_image.h"
+#include "render/vk/vk_pipeline.h"
+
 #include <pixman.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <umbrielfx/render/effect.h>
 #include <umbrielfx/types/fx/blur_data.h>
+#include <vulkan/vulkan.h>
 #include <wayland-server-core.h>
 #include <wayland-server-protocol.h>
 #include <wlr/util/box.h>
 
 struct fx_animation_history;
-struct fx_gles_render_pass;
+struct fx_render_pass;
 struct fx_renderer;
 struct wlr_output;
 
 struct blur_data fx_effect_shader_backdrop_blur(const struct fx_effect_shader* shader, float scale);
 
 #define FX_EFFECT_UNIFORM_CACHE 48
+#define FX_EFFECT_UBO_SIZE 4096
 
 struct fx_effect_uniform {
   char name[FX_UNIFORM_NAME_MAX];
-  GLint location;
-  GLenum type;
-  GLint size;
+  enum fx_uniform_type type;
+  unsigned count;
+  uint32_t offset;
+  uint32_t stride;
   bool warned;
+};
+
+struct fx_effect_pipeline_entry {
+  VkFormat format;
+  enum fx_vk_blend_mode blend;
+  VkPipeline pipeline;
 };
 
 struct fx_effect_shader {
@@ -37,20 +49,22 @@ struct fx_effect_shader {
   struct wl_listener destroy;
   enum fx_effect_kind kind;
   char label[128]; // for diagnostics; truncated
-  GLuint program;
-  GLint proj, tex_proj, position, tex, sample_matrix;
-  GLint previous_tex, previous_sample_matrix;
-  GLint incoming_tex, audio_tex;
-  GLint blurred_tex, blurred_sample_matrix, backdrop_bounds, blurred_bounds;
-  GLint raw_tex, raw_sample_matrix, apply_mask;
+  VkShaderModule frag_module;
+  struct fx_effect_pipeline_entry* pipelines;
+  unsigned pipeline_count;
+  unsigned pipeline_cap;
   int backdrop_radius, backdrop_passes, backdrop_padding;
-  GLint progress, linear_progress, direction, random_seed;
-  GLint size, scale, expand;
   bool shape_preserving;
   bool bounded;
   unsigned uniform_count;
   struct fx_effect_uniform uniforms[FX_EFFECT_UNIFORM_CACHE];
+  uint8_t ubo_data[FX_EFFECT_UBO_SIZE];
+  size_t ubo_size;
 };
+
+VkPipeline fx_effect_shader_get_pipeline(
+    struct fx_effect_shader* shader, VkFormat color_format, enum fx_vk_blend_mode blend
+);
 
 const struct fx_effect_uniform* fx_effect_shader_uniform(const struct fx_effect_shader* shader, const char* name);
 // The program must be in use. A name the program lacks is ignored; a type
@@ -100,9 +114,9 @@ struct fx_effect_cache_key {
 struct fx_effect_light_cache {
   struct fx_renderer* renderer;
   struct wl_listener renderer_destroy;
-  GLuint emission_texture, emission_framebuffer;
+  struct fx_vk_image emission_image;
   int emission_width, emission_height;
-  GLuint textures[FX_LIGHT_LEVELS + 1], framebuffers[FX_LIGHT_LEVELS + 1];
+  struct fx_vk_image images[FX_LIGHT_LEVELS + 1];
   int widths[FX_LIGHT_LEVELS + 1], heights[FX_LIGHT_LEVELS + 1], levels;
   int margin; // buffer px around the emission
   bool valid, failed;
@@ -112,7 +126,7 @@ struct fx_effect_light_cache* fx_effect_light_cache_create(struct fx_renderer* r
 void fx_effect_light_cache_destroy(struct fx_effect_light_cache* cache);
 // Screen-blends the blurred emission over `box` (the proxy's buffer box), clipped.
 void fx_render_pass_add_effect_light(
-    struct fx_gles_render_pass* pass, struct fx_effect_light_cache* cache, const struct fx_effect_light* light,
+    struct fx_render_pass* pass, struct fx_effect_light_cache* cache, const struct fx_effect_light* light,
     const struct wlr_box* box, const pixman_region32_t* clip
 );
 
@@ -162,28 +176,28 @@ struct fx_effect_composite {
 bool fx_effect_cache_matches(
     struct fx_animation_history* history, struct wlr_output* output, struct fx_renderer* renderer, unsigned role,
     const struct fx_effect_cache_key* key, const struct fx_effect_light_cache* light,
-    const struct fx_gles_render_pass* pass
+    const struct fx_render_pass* pass
 );
 // Draws the cached result for `composite->cache` over the drawn box, clipped
 // to `composite->output_clip`. False, drawing nothing, when no result matches
 // or drawing fails; a failed draw also drops the result.
-bool fx_render_pass_draw_effect_cache(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
+bool fx_render_pass_draw_effect_cache(struct fx_render_pass* pass, const struct fx_effect_composite* composite);
 // The box a composite over `box` draws in: `box` grown by `expand` in buffer
 // pixels, rounded up.
 struct wlr_box fx_effect_composite_drawn_box(const struct wlr_box* box, const struct wlr_box* logical_box, int expand);
 // Pops the capture begun by fx_render_pass_begin_animation and draws it
 // through the composite's program.
-void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
+void fx_render_pass_end_effect(struct fx_render_pass* pass, const struct fx_effect_composite* composite);
 // Pop two full-output captures and replace the parent with their transition.
-void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
+void fx_render_pass_end_workspace(struct fx_render_pass* pass, const struct fx_effect_composite* composite);
 // Renders `composite->shader` over the current target's pixels under `box`,
 // writing back with blending off through the rounded mask. The subtree must
 // already be drawn. Reads and promotes history like a capture composite.
 // `expand` is ignored: the mask rounds the node box.
-void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
+void fx_render_pass_effect_in_place(struct fx_render_pass* pass, const struct fx_effect_composite* composite);
 // Copies the target, encoded as a dmabuf import of the output buffer reads it,
 // into the output buffer's effect capture. Imports read the copy once the pass
 // submits. The target stays bound.
-bool fx_render_pass_save_effect_capture(struct fx_gles_render_pass* pass);
+bool fx_render_pass_save_effect_capture(struct fx_render_pass* pass);
 
 #endif

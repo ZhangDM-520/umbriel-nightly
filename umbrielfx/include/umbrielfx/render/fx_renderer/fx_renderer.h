@@ -1,8 +1,7 @@
 #ifndef UMBRIELFX_RENDER_FX_RENDERER_H
 #define UMBRIELFX_RENDER_FX_RENDERER_H
 
-#include <GLES2/gl2.h>
-#include <GLES2/gl2ext.h>
+#include <stdbool.h>
 #include <wlr/backend.h>
 #include <wlr/render/interface.h>
 #include <wlr/render/pass.h>
@@ -12,7 +11,7 @@ struct fx_renderer;
 struct wlr_output;
 
 struct wlr_renderer* fx_renderer_create_with_drm_fd(int drm_fd);
-/* Creates through GBM without enumerating EGL devices. */
+/* Creates a Vulkan renderer for the given DRM fd. */
 struct wlr_renderer* fx_renderer_create_with_drm_fd_gbm(int drm_fd);
 struct wlr_renderer* fx_renderer_create(struct wlr_backend* backend);
 
@@ -35,7 +34,6 @@ void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool 
  * Defaults to FX_CORNER_SHAPE_SMOOTH.
  */
 void fx_renderer_set_corner_shape(struct wlr_renderer* renderer, enum fx_corner_shape shape);
-GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* renderer, struct wlr_buffer* buffer);
 void fx_renderer_clear_output_effect_buffers(struct wlr_output* output);
 // Drop expired scratch buffers between frames without advancing their idle counters.
 void fx_renderer_retire_output_scratch(struct wlr_output* output);
@@ -60,15 +58,6 @@ struct wlr_render_pass* fx_renderer_begin_offscreen_output_buffer_pass(
 // fx_texture
 //
 
-struct fx_texture_attribs {
-  GLenum target; /* either GL_TEXTURE_2D or GL_TEXTURE_EXTERNAL_OES */
-  GLuint tex;
-
-  bool has_alpha;
-};
-
 struct wlr_texture* fx_texture_from_buffer(struct wlr_renderer* wlr_renderer, struct wlr_buffer* buffer);
-
-void fx_texture_get_attribs(struct wlr_texture* texture, struct fx_texture_attribs* attribs);
 
 #endif

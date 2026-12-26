@@ -23,7 +23,7 @@ static bool test_hdr_capture(struct fixture* fixture, uint32_t format) {
       ok = false;
       break;
     }
-    struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+    struct fx_render_pass* fx_pass = fx_get_render_pass(pass);
     struct fx_offscreen_buffers* buffers = fx_pass->output_buffers;
     fx_pass->output_buffer->capture_sdr = true;
     wlr_render_pass_add_rect(

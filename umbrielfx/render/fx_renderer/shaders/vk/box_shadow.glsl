@@ -13,10 +13,6 @@ vec2 erf(vec2 x) {
   return s - s / (x * x);
 }
 
-float umbriel_corner_circle_weight(float r, float half_min);
-float umbriel_corner_exponent(float circle);
-float umbriel_smooth_corner_extent(float r, float half_min, float circle);
-
 // return the blurred mask along the x dimension, following the corner contour of corner_alpha.frag
 float roundedBoxShadowX(float x, float y, float sigma, float corner, vec2 halfSize) {
   float curved = halfSize.x;
