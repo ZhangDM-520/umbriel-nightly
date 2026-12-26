@@ -543,8 +543,8 @@ namespace umbriel {
     if (view.m_launchPlacementPending || view.m_hasEverMapped) {
       return;
     }
-    // Match a live compositor-spawned process to its native Wayland peer at first map when the environment path has
-    // no claim (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
+    // Match a live registered (`launch-exec`) or compositor-spawned process to its native Wayland peer at first map
+    // when the environment path has no claim (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     if (wl_client* client = nativeClient(view); client != nullptr) {
       pid_t pid = 0;
       wl_client_get_credentials(client, &pid, nullptr, nullptr);
@@ -663,6 +663,38 @@ namespace umbriel {
     if (remaining.count() > 0) {
       startup.successorId = ++m_nextSuccessorId;
     }
+  }
+
+  bool Activation::registerLaunchProcess(const std::string& tokenName, int socket) {
+    auto* token = launcherScratchpadToken(m_activation, tokenName);
+    auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+    const auto* pads = m_server.scratchpadManager();
+    // Pin the live peer via pidfd once per token so an exited process cannot leave a reusable registration
+    // (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
+    if (watch == nullptr
+        || watch->launchPidFd >= 0
+        || watch->launchWorkspace == nullptr
+        || watch->launchWorkspace->workspace == nullptr
+        || pads == nullptr
+        || !pads->hasScratchpad(watch->launchScratchpad)) {
+      return false;
+    }
+    ucred credentials{};
+    socklen_t length = sizeof(credentials);
+    if (getsockopt(socket, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0 || credentials.pid <= 0) {
+      return false;
+    }
+    const int pidfd = peerPidfd(socket);
+    if (pidfd < 0) {
+      return false;
+    }
+    if (!processAlive(pidfd)) {
+      close(pidfd);
+      return false;
+    }
+    watch->launchPid = credentials.pid;
+    watch->launchPidFd = pidfd;
+    return true;
   }
 
   void Activation::completeIpcLaunch(std::string_view tokenName, pid_t pid) {

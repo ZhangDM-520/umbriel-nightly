@@ -11,6 +11,8 @@ namespace umbriel {
 
   struct IpcCommandSpec;
 
+  int runLaunchExec(char** argv);
+
   int runIpcCommand(const IpcCommandSpec& spec, std::span<const std::string> args = {}, bool json = false);
 
   // Parses `words` as an action, sends it as a structured action request, and prints the reply. Word-grammar errors are
