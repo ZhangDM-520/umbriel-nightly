@@ -9,6 +9,7 @@
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "layer/layer_surface.h"
+#include "layout/scrolling.h"
 #include "output/identity.h"
 #include "output/output.h"
 #include "scene/cheatsheet_rows.h"
@@ -1022,8 +1023,14 @@ namespace umbriel {
             layout = entry->second.get();
           }
         }
-        const wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
-                                                    : workspace->presentedTiledBox(&view, layout);
+        wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
+                                              : workspace->presentedTiledBox(&view, layout);
+        if (layout->mode() == LayoutMode::Scrolling) {
+          // The scene anchor stays fixed while the reported slot follows the strip.
+          const auto& scrolling = static_cast<const ScrollingLayout&>(*layout);
+          const int offset = scrolling.scrollPresentationBase() - static_cast<int>(std::lround(scrolling.scroll()));
+          (workspace->scrollingVertical() ? box.y : box.x) += offset;
+        }
         entry["x"] = box.x;
         entry["y"] = box.y;
       } else if (
