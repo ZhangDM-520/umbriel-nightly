@@ -98,6 +98,44 @@ opaque_fullscreen = true
 > [!NOTE]
 > Restart applications after changing `prefer_no_csd`; they read it when they connect.
 
+## Drag pill
+
+Optional floating capsule(s) rendered inside the focused window (both tiled and floating), inset from the client content edge(s), for joystick-style window movement. Hidden on maximized or fullscreen windows, in overview, during session lock, or during manual drags.
+
+```toml
+[appearance.drag_pill]
+enabled = false
+gap = 12
+length = 52
+thickness = 6
+opacity = 0.3
+sensitivity = 1.0
+edges = { top = true, bottom = false, left = false, right = false }
+double_click = "window-toggle-maximize"
+# middle_click = "window-close"
+# right_click = "window-toggle-floating"
+# scroll_up = "spawn noctalia msg volume-up"
+# scroll_down = "spawn noctalia msg volume-down"
+```
+
+| Key            | Default                                                       | Description                                                                                                                                 |
+| -------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`      | `false`                                                       | Show the floating drag pill(s) inside the focused window.                                                                                   |
+| `gap`          | `12`                                                          | Inset from the inner window content edge in logical pixels (scales with display).                                                           |
+| `length`       | `52`                                                          | Capsule length along the window edge in logical pixels.                                                                                     |
+| `thickness`    | `6`                                                           | Capsule thickness across the window edge in logical pixels.                                                                                 |
+| `opacity`      | `0.3`                                                         | Resting opacity when inactive (`0.0` to `1.0`). Uses `colors.border.unfocused` at rest and `colors.border.focused` when hovered or dragged. |
+| `sensitivity`  | `1.0`                                                         | Multiplier on the radial joystick movement curve (`0.25` to `5.0`).                                                                         |
+| `edges`        | `{ top = true, bottom = false, left = false, right = false }` | Which content edges display a drag pill (`top`/`bottom` horizontal, `left`/`right` vertical).                                               |
+| `double_click` | `"window-toggle-maximize"`                                    | Action run on left double-click (`""` disables it). Uses the same action syntax as keybinds.                                                |
+| `middle_click` | unset                                                         | Action run on middle-click (`""` disables it).                                                                                              |
+| `right_click`  | unset                                                         | Action run on right-click (`""` disables it).                                                                                               |
+| `scroll_up`    | unset                                                         | Action run per upward wheel notch over a pill (`""` disables it).                                                                           |
+| `scroll_down`  | unset                                                         | Action run per downward wheel notch over a pill (`""` disables it).                                                                         |
+
+- Each enabled edge renders an independent capsule inset from the client content area (below any compositor titlebar).
+- Dragging stretches the grabbed pill toward the pointer, fades out any other active pills, and moves the window with nonlinear joystick scaling (matching `Mod`+drag behavior, including tab groups and drop targets). On maximized windows, joystick dragging is blocked so gestures such as `double_click` work without restoring maximize.
+
 ## Blur
 
 ```toml

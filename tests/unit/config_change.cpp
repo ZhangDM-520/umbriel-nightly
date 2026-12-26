@@ -1343,4 +1343,33 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   CHECK(ConfigEffects::between(before, after).viewChrome);
 }
 
+UMBRIEL_TEST(dragPillReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.dragPill.rightClick = bind;
+  after.appearance.dragPill.gap += 4;
+  after.appearance.dragPill.opacity = 0.5;
+  after.appearance.dragPill.enabled = !before.appearance.dragPill.enabled;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(ConfigChange::between(before, after).appearance);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
+  CHECK(!effects.effects);
+}
+
+UMBRIEL_TEST(dragPillEffectActionRootsRaiseEffectsChange) {
+  Config before;
+  Config after = before;
+  Keybind effectBind;
+  CHECK(umbriel::parseAction("effect-window-set pool --window window-1", effectBind));
+  after.appearance.dragPill.rightClick = effectBind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(effects.effects);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
+  CHECK(umbriel::configuredEffectActionRoots(after) == std::vector<std::string>({"pool"}));
+}
+
 int main() { return RUN_TESTS(); }

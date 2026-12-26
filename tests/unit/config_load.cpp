@@ -6719,6 +6719,70 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
   std::filesystem::remove_all(dir);
 }
 
+UMBRIEL_TEST(appearanceDragPillDefaultsAndParsesSection) {
+  ConfigStore& store = umbriel::configStore();
+  const umbriel::Config defaults{};
+  CHECK(!defaults.appearance.dragPill.enabled);
+  CHECK(defaults.appearance.dragPill.gap == 12);
+  CHECK(defaults.appearance.dragPill.length == 52);
+  CHECK(defaults.appearance.dragPill.thickness == 6);
+  CHECK(defaults.appearance.dragPill.sensitivity == 1.0);
+  CHECK(defaults.appearance.dragPill.edges.top);
+  CHECK(!defaults.appearance.dragPill.edges.bottom);
+  CHECK(!defaults.appearance.dragPill.edges.left);
+  CHECK(!defaults.appearance.dragPill.edges.right);
+  CHECK(defaults.appearance.dragPill.opacity == 0.3);
+  CHECK(defaults.appearance.dragPill.doubleClick.has_value());
+  CHECK(defaults.appearance.dragPill.doubleClick->action == umbriel::KeybindAction::ToggleMaximize);
+  CHECK(!defaults.appearance.dragPill.middleClick.has_value());
+  CHECK(!defaults.appearance.dragPill.rightClick.has_value());
+  CHECK(!defaults.appearance.dragPill.scrollUp.has_value());
+  CHECK(!defaults.appearance.dragPill.scrollDown.has_value());
+  const auto path = std::filesystem::temp_directory_path() / "umbriel_drag_pill_config.toml";
+  {
+    std::ofstream out(path);
+    out << "[[scratchpad]]\n"
+           "name = \"term\"\n"
+           "[appearance.drag_pill]\n"
+           "enabled = true\n"
+           "gap = 18\n"
+           "length = 64\n"
+           "thickness = 8\n"
+           "opacity = 0.5\n"
+           "sensitivity = 0.75\n"
+           "edges = { top = false, bottom = true, left = false, right = true }\n"
+           "double_click = \"\"\n"
+           "middle_click = \"window-close\"\n"
+           "right_click = \"scratchpad-toggle term\"\n"
+           "scroll_up = \"spawn echo up\"\n"
+           "scroll_down = \"spawn echo down\"\n";
+  }
+  store.setRootPath(path, true);
+  const auto reloaded = store.reload();
+  CHECK(reloaded.success);
+  const auto& parsed = store.config().appearance.dragPill;
+  CHECK(parsed.enabled);
+  CHECK(parsed.gap == 18);
+  CHECK(parsed.length == 64);
+  CHECK(parsed.thickness == 8);
+  CHECK(parsed.opacity == 0.5);
+  CHECK(parsed.sensitivity == 0.75);
+  CHECK(!parsed.edges.top);
+  CHECK(parsed.edges.bottom);
+  CHECK(!parsed.edges.left);
+  CHECK(parsed.edges.right);
+  CHECK(!parsed.doubleClick.has_value());
+  CHECK(parsed.middleClick.has_value());
+  CHECK(parsed.middleClick->action == umbriel::KeybindAction::WindowClose);
+  CHECK(parsed.rightClick.has_value());
+  CHECK(parsed.rightClick->action == umbriel::KeybindAction::ScratchpadToggle);
+  CHECK(parsed.scrollUp.has_value());
+  CHECK(parsed.scrollUp->action == umbriel::KeybindAction::Spawn);
+  CHECK(parsed.scrollDown.has_value());
+  CHECK(parsed.scrollDown->action == umbriel::KeybindAction::Spawn);
+  std::filesystem::remove(path);
+}
+
 UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
   namespace overrides = umbriel::configoverrides;
   const TempConfig file;

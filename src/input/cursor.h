@@ -41,6 +41,12 @@ namespace umbriel {
   struct SceneHit;
   struct SsdFrameHit;
 
+  struct MoveOptions {
+    bool deferUntilThreshold = false;
+    bool joystick = false;
+    bool carryTabGroup = false;
+  };
+
   class Cursor {
     struct PassthroughGrab {};
     // What the drop does with the dragged window. A press of the free mouse
@@ -86,6 +92,8 @@ namespace umbriel {
       bool physics = false;
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
+      // Drag initiated from the floating drag pill uses nonlinear joystick scaling.
+      bool joystick = false;
       LiftedTabGroup tabGroup;
     };
     struct FloatingResizeGrab {
@@ -188,6 +196,7 @@ namespace umbriel {
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.
     bool isDraggingView(const View* view) const;
+    bool hasManualDrag() const;
     // True while an interactive move will drop its window back into the tiled
     // layout, so layout-directed input (wheel scrolling, insert hints) applies
     // to the drag.
@@ -220,7 +229,7 @@ namespace umbriel {
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
-    bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
+    bool beginMove(View* view, uint32_t button, MoveOptions options = {});
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
     // A null seat client is an X11 move/resize request, which carries no serial.
@@ -329,6 +338,7 @@ namespace umbriel {
     // Step through the tabs of the bar under the pointer by the wheel's notches. False when no bar that takes the
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
+    bool scrollDragPill(const wlr_pointer_axis_event* event, bool up);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
@@ -356,6 +366,7 @@ namespace umbriel {
     void forgetSwitcherPresses(const void* source);
     void releaseButton(uint32_t timeMsec, uint32_t button);
     bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
+    bool isDragPillUncoveredAt(double x, double y, const View* target) const;
     bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
     bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
     void deliverPress(
@@ -393,6 +404,7 @@ namespace umbriel {
     void scheduleSceneRefocus();
     static void onSceneRefocusIdle(void* data);
     void applySceneRefocus();
+    std::pair<double, double> effectiveDragPointer(const MoveGrab& grab) const;
     void processMove();
     void presentGrabbedViewSpanning();
     // Take the window out of the layout and into the drag presentation, once
@@ -559,6 +571,8 @@ namespace umbriel {
     // Last layout output under the pointer; crossing heads updates seat focus like workspace switch.
     wlr_output* m_pointerOutput = nullptr;
     double m_wheelAccum[2]{};
+    double m_dragPillWheelAccum = 0.0;
+    View* m_dragPillWheelView = nullptr;
     // Presses consumed by config binds or ignored during an interactive move;
     // their release is swallowed too, even if the grab ended first.
     std::vector<uint32_t> m_swallowedButtons;
@@ -572,18 +586,16 @@ namespace umbriel {
       View* view = nullptr;
     };
     ModRightClick m_lastModRightClick;
-    struct TitleBarClick {
+    struct ViewClick {
       uint32_t timeMsec = 0;
       double x = 0;
       double y = 0;
       View* view = nullptr;
-    } m_lastTitleBarClick;
-    struct TiledEdgeClick {
-      uint32_t timeMsec = 0;
-      double x = 0;
-      double y = 0;
-      View* view = nullptr;
-    } m_lastTiledEdgeClick;
+    };
+    ViewClick m_lastTitleBarClick;
+    ViewClick m_lastPillClick;
+    ViewClick m_lastTiledEdgeClick;
+    std::optional<int32_t> m_touchPillId;
     struct SsdButtonPress {
       View* view = nullptr;
       SsdFramePart part = SsdFramePart::None;
