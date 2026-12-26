@@ -958,6 +958,7 @@ namespace umbriel {
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
     m_contentRuleOpacity.snap(1.0);
+    m_opacityOverride.reset();
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_appliedRuleState = {};
