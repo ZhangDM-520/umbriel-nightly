@@ -127,7 +127,8 @@ namespace umbriel {
               target.*member = std::move(*bind);
             }
           };
-      auto defaultJson = [member, defaultValue = std::string(defaultAction)](const T& defaults) -> nlohmann::ordered_json {
+      auto defaultJson = [member,
+                          defaultValue = std::string(defaultAction)](const T& defaults) -> nlohmann::ordered_json {
         if (!defaultValue.empty()) {
           return defaultValue;
         }

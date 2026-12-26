@@ -920,7 +920,8 @@ namespace umbriel {
     if (m_geometry.titleBarIsOverlay && radius <= 0) {
       return {
           .area =
-              {zoomed(-outset) - x, zoomed(-reservedHeight() - outset) - y, zoomed(m_geometry.contentWidth + 2 * outset),
+              {zoomed(-outset) - x, zoomed(-reservedHeight() - outset) - y,
+               zoomed(m_geometry.contentWidth + 2 * outset),
                zoomed(m_geometry.contentHeight + reservedHeight() + 2 * outset)},
           .corners = corner_radii_all(0),
           .inside = true,
