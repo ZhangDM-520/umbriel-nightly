@@ -103,6 +103,7 @@ unit_tests = [
   ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
+  ['attached-edges', ['unit/attached_edges.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],
   ['colour-average', ['unit/colour_average.cpp'], []],
   ['drag-pill-geometry', ['unit/drag_pill_geometry.cpp'], []],
