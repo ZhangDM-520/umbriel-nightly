@@ -340,6 +340,7 @@ namespace umbriel {
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
     bool scrollDragPill(const wlr_pointer_axis_event* event, bool up);
+    bool scrollTitleBar(const wlr_pointer_axis_event* event, bool up);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
@@ -569,6 +570,8 @@ namespace umbriel {
     double m_wheelAccum[2]{};
     double m_dragPillWheelAccum = 0.0;
     View* m_dragPillWheelView = nullptr;
+    double m_titleBarWheelAccum = 0.0;
+    View* m_titleBarWheelView = nullptr;
     // Presses consumed by config binds or ignored during an interactive move;
     // their release is swallowed too, even if the grab ended first.
     std::vector<uint32_t> m_swallowedButtons;

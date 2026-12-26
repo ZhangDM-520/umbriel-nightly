@@ -126,12 +126,23 @@ namespace umbriel {
               target.*member = std::move(*bind);
             }
           };
-      if (defaultAction.empty()) {
-        return registry::custom<T>(name, registry::KeyDescription("string").withFormat("action"), std::move(reader));
-      }
+      auto defaultJson = [member, defaultValue = std::string(defaultAction)](const T& defaults) -> nlohmann::ordered_json {
+        if (!defaultValue.empty()) {
+          return defaultValue;
+        }
+        const auto& bind = defaults.*member;
+        if (!bind) {
+          return nullptr;
+        }
+        for (const ActionSpec& spec : actionSpecs()) {
+          if (spec.action == bind->action) {
+            return std::string(spec.name);
+          }
+        }
+        return nullptr;
+      };
       return registry::custom<T>(
-          name, registry::KeyDescription("string").withFormat("action"), std::move(reader),
-          [defaultValue = std::string(defaultAction)](const T&) { return nlohmann::ordered_json(defaultValue); }
+          name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)
       );
     }
 
@@ -140,6 +151,13 @@ namespace umbriel {
       using registry::integer;
       using registry::real;
       using A = Config::Appearance;
+      static const registry::Fields<A::TitleBar::Actions> titleBarActions{
+          optionalActionField("double_click", &A::TitleBar::Actions::doubleClick),
+          optionalActionField("middle_click", &A::TitleBar::Actions::middleClick),
+          optionalActionField("right_click", &A::TitleBar::Actions::rightClick),
+          optionalActionField("scroll_up", &A::TitleBar::Actions::scrollUp),
+          optionalActionField("scroll_down", &A::TitleBar::Actions::scrollDown),
+      };
       static const registry::Fields<A::TitleBar> titleBar{
           registry::choice(
               "mode", &A::TitleBar::mode,
@@ -190,6 +208,7 @@ namespace umbriel {
               },
               [](const A::TitleBar& defaults) { return titleBarButtonsJson(defaults.buttons); }
           ),
+          registry::table("actions", &A::TitleBar::actions, titleBarActions),
       };
       static const registry::Fields<A::Blur> blur{
           boolean("enabled", &A::Blur::enabled),          boolean("client_requests", &A::Blur::clientRequests),
