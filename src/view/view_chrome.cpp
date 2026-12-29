@@ -393,6 +393,7 @@ namespace umbriel {
         && !m_outerBorderColorAnim.animating()
         && !m_focusDim.animating()
         && !m_ruleOpacity.animating()
+        && !m_contentRuleOpacity.animating()
         && !m_ruleBlur.animating()) {
       return;
     }
@@ -400,6 +401,7 @@ namespace umbriel {
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_focusDim.snap(m_focusDim.target());
     m_ruleOpacity.snap(m_ruleOpacity.target());
+    m_contentRuleOpacity.snap(m_contentRuleOpacity.target());
     m_ruleBlur.snap(m_ruleBlur.target());
     setFadeAlpha(m_fadeAlpha);
     updateBlur();

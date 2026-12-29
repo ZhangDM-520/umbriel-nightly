@@ -806,6 +806,8 @@ namespace umbriel {
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
     // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
+    // Content-only variant honoring content_opacity when set, otherwise falling back to opacity.
+    float effectiveContentOpacity() const;
     float xwaylandOpacity() const;
     float surfaceOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
@@ -818,7 +820,7 @@ namespace umbriel {
     // the one a scratchpad restore set for the fade it is running.
     AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
-    void applyOpacityTarget(double target);
+    void applyOpacityTarget(double target, double contentTarget);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
@@ -1460,6 +1462,7 @@ namespace umbriel {
     bool m_initialTitleRulesSettled = false;
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
+    AnimatedValue m_contentRuleOpacity{1.0};
     std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;

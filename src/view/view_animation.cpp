@@ -79,9 +79,18 @@ namespace umbriel {
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
+  float View::effectiveContentOpacity() const {
+    // Overshooting curves can push this past [0, 1]; wlr_scene_buffer_set_opacity asserts.
+    const float ruleOpacity = scheduledFullscreen() && config().appearance.opaqueFullscreen
+        ? 1.0F
+        : static_cast<float>(m_contentRuleOpacity.current());
+    const float fade = fadeComposited() ? 1.0F : m_fadeAlpha;
+    return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
+  }
+
   float View::xwaylandOpacity() const { return m_xsurface != nullptr ? m_xsurface->opacity : 1.0F; }
 
-  float View::surfaceOpacity() const { return effectiveOpacity() * xwaylandOpacity(); }
+  float View::surfaceOpacity() const { return effectiveContentOpacity() * xwaylandOpacity(); }
 
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
@@ -96,7 +105,7 @@ namespace umbriel {
     if (config().appearance.opaqueFullscreen) {
       return true;
     }
-    if (m_ruleOpacity.current() < 1.0) {
+    if (m_contentRuleOpacity.current() < 1.0) {
       return false;
     }
     if (xwaylandOpacity() < 1.0F) {
@@ -141,18 +150,22 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
   }
 
-  void View::applyOpacityTarget(double target) {
+  void View::applyOpacityTarget(double target, double contentTarget) {
     const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
     const auto now = static_cast<double>(m_server->animationClockMsec());
-    if (animate && m_ruleOpacity.target() != target) {
-      m_ruleOpacity.tick(now);
-      m_ruleOpacity.retarget(target, opacityAnimation.durationMs, opacityAnimation.curve);
-      m_ruleOpacity.tick(now);
-      scheduleFrame();
-    } else if (!animate || m_ruleOpacity.target() != target) {
-      m_ruleOpacity.snap(target);
-    }
+    const auto update = [&](AnimatedValue& value, double next) {
+      if (animate && value.target() != next) {
+        value.tick(now);
+        value.retarget(next, opacityAnimation.durationMs, opacityAnimation.curve);
+        value.tick(now);
+        scheduleFrame();
+      } else if (!animate || value.target() != next) {
+        value.snap(next);
+      }
+    };
+    update(m_ruleOpacity, target);
+    update(m_contentRuleOpacity, contentTarget);
     setFadeAlpha(m_fadeAlpha);
     m_presentation.setFullscreenOpaque(fullscreenOpaque());
     updateBlur();
@@ -163,7 +176,7 @@ namespace umbriel {
 
   void View::setOpacityOverride(double opacity) {
     m_opacityOverride = std::clamp(opacity, 0.0, 1.0);
-    applyOpacityTarget(*m_opacityOverride);
+    applyOpacityTarget(*m_opacityOverride, *m_opacityOverride);
   }
 
   void View::modifyOpacityOverride(double delta) { setOpacityOverride(m_ruleOpacity.target() + delta); }
@@ -173,7 +186,9 @@ namespace umbriel {
       return;
     }
     m_opacityOverride.reset();
-    applyOpacityTarget(resolvedRules().opacity.value_or(1.0));
+    const auto rule = resolvedRules();
+    const double target = rule.opacity.value_or(1.0);
+    applyOpacityTarget(target, rule.contentOpacity.value_or(target));
   }
 
   void View::applyEffectiveOpacity() {
@@ -1652,9 +1667,13 @@ namespace umbriel {
       syncFocusShade();
       active = active || m_focusDim.animating();
     }
-    const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
+    bool opacityChanged = m_ruleOpacity.tick(nowMsec);
     if (opacityChanged) {
       m_ruleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
+    if (m_contentRuleOpacity.tick(nowMsec)) {
+      m_contentRuleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      opacityChanged = true;
     }
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
@@ -1664,7 +1683,7 @@ namespace umbriel {
       if (m_workspace != nullptr) {
         m_workspace->syncViewPresentation(this);
       }
-      active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
+      active = active || m_ruleOpacity.animating() || m_contentRuleOpacity.animating() || m_ruleBlur.animating();
     }
     if (m_modalShadeAlpha.tick(nowMsec)) {
       m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
@@ -1750,6 +1769,7 @@ namespace umbriel {
         || m_borderColorAnim.animating()
         || m_outerBorderColorAnim.animating()
         || m_ruleOpacity.animating()
+        || m_contentRuleOpacity.animating()
         || m_ruleBlur.animating()
         || m_focusDim.animating()
         || m_modalShadeAlpha.animating()

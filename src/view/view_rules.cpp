@@ -960,7 +960,9 @@ namespace umbriel {
       }
     };
     const double targetOpacity = m_opacityOverride.value_or(rule.opacity.value_or(1.0));
+    const double targetContentOpacity = m_opacityOverride.value_or(rule.contentOpacity.value_or(targetOpacity));
     update(m_ruleOpacity, targetOpacity);
+    update(m_contentRuleOpacity, targetContentOpacity);
     update(m_ruleBlur, rule.blur.value_or(false) ? 1.0 : 0.0);
     updateBorderColor(focusChanged);
     // A rule selected by state or title can change the dim amount without a focus change.
