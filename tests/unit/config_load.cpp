@@ -893,6 +893,50 @@ UMBRIEL_TEST(scrollingDefaultExtentIsOptional) {
   CHECK(!store.config().layout.scrolling.defaultExtentFraction.has_value());
 }
 
+UMBRIEL_TEST(underfullAlignmentOverridesCenteringWithinEachScope) {
+  using umbriel::UnderfullStripAlign;
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto alignment = [&] { return umbriel::resolveGlobalLayout(store.config()).scrolling.underfullStrip; };
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\n");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::Start);
+  CHECK(!containsDiagnostic(store, "center_underfull_strip"));
+
+  file.write(R"(
+[layout.scrolling]
+underfull_strip_align = "right"
+center_underfull_strip = true
+
+[[workspace]]
+name = "dev"
+layout.scrolling.center_underfull_strip = false
+
+[[workspace]]
+name = "chat"
+layout.scrolling.center_underfull_strip = false
+layout.scrolling.underfull_strip_align = "center"
+)");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::Right);
+  CHECK(!containsDiagnostic(store, "underfull"));
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "dev", 0).scrolling.underfullStrip
+      == UnderfullStripAlign::Start
+  );
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "chat", 1).scrolling.underfullStrip
+      == UnderfullStripAlign::Center
+  );
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\nunderfull_strip_align = \"start\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "underfull_strip_align"));
+  CHECK(alignment() == UnderfullStripAlign::Start);
+}
+
 UMBRIEL_TEST(outputScrollingDefaultExtentUsesNarrowLayoutScope) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -1335,6 +1379,50 @@ UMBRIEL_TEST(hotCornersLoadActionsAndValidate) {
   CHECK(!store.config().hotCorners.corners[1].action.has_value());
   CHECK(containsDiagnostic(store, "invalid hot_corners.top_right.action \"not-an-action\""));
   CHECK(containsDiagnostic(store, "hot_corners.top_right.delay_ms = -1"));
+}
+
+UMBRIEL_TEST(hotEdgesLoadActionsAndValidate) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("");
+  CHECK(store.reload().success);
+  for (const auto& edge : store.config().hotEdges.edges) {
+    CHECK(!edge.enabled);
+    CHECK_EQ(edge.resistancePx, 300);
+    CHECK(!edge.action.has_value());
+    CHECK(!edge.overview);
+  }
+
+  file.write(
+      "[hot_edges.left]\nenabled = true\nresistance_px = 450\naction = \"window-focus-left\"\n"
+      "[hot_edges.bottom]\nenabled = true\nresistance_px = 65535\naction = \"overview-open\"\noverview = true\n"
+  );
+  CHECK(store.reload().success);
+  const auto& edges = store.config().hotEdges.edges;
+  CHECK(edges[0].enabled);
+  CHECK_EQ(edges[0].resistancePx, 450);
+  CHECK(edges[0].action && edges[0].action->action == umbriel::KeybindAction::WindowFocusLeft);
+  CHECK(!edges[0].overview);
+  CHECK(!edges[1].enabled);
+  CHECK(!edges[2].enabled);
+  CHECK(edges[3].enabled);
+  CHECK_EQ(edges[3].resistancePx, 65535);
+  CHECK(edges[3].action && edges[3].action->action == umbriel::KeybindAction::OverviewOpen);
+  CHECK(edges[3].overview);
+
+  file.write(
+      "[hot_edges.right]\nenabled = true\nresistance_px = 0\naction = \"not-an-action\"\n"
+      "[hot_edges.top]\nresistance_px = 65536\n"
+  );
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().hotEdges.edges[1].resistancePx, 1);
+  CHECK(!store.config().hotEdges.edges[1].action.has_value());
+  CHECK_EQ(store.config().hotEdges.edges[2].resistancePx, 65535);
+  CHECK(containsDiagnostic(store, "invalid hot_edges.right.action \"not-an-action\""));
+  CHECK(containsDiagnostic(store, "hot_edges.right.resistance_px = 0"));
+  CHECK(containsDiagnostic(store, "hot_edges.top.resistance_px = 65536"));
 }
 
 UMBRIEL_TEST(implicitScratchpadHotCornersAcceptOnlyTheDefaultTarget) {
@@ -2780,6 +2868,41 @@ UMBRIEL_TEST(maximizedToEdgesMatcherLoadsStrictBoolean) {
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_maximized_to_edges"));
 }
 
+UMBRIEL_TEST(windowSandboxEngineMatcherLoadsRegexAndRejectsInvalidValues) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[[window_rule]]\nmatch.sandbox_engine = '^org\\.flatpak$'\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  const umbriel::RegexPatterns& engine = store.config().windowRules[0].sandboxEnginePatterns;
+  CHECK(engine.patterns == std::vector<std::string>{"^org\\.flatpak$"});
+  CHECK(std::regex_search("org.flatpak", engine.regexes[0]));
+  CHECK(!std::regex_search("org-flatpak", engine.regexes[0]));
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.sandbox_engine"));
+
+  file.write(
+      "[[window_rule]]\nmatch.sandbox_engine = [\"^org\\\\.flatpak$\", \"^org\\\\.example\\\\.sandbox$\"]\nopacity = "
+      "0.9\n"
+  );
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK_EQ(
+      store.config().windowRules[0].sandboxEnginePatterns.patterns,
+      (std::vector<std::string>{"^org\\.flatpak$", "^org\\.example\\.sandbox$"})
+  );
+
+  // A selector that does not parse drops the rule instead of applying it to every window.
+  file.write("[[window_rule]]\nmatch.sandbox_engine = 42\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+
+  file.write("[[window_rule]]\nmatch.sandbox_engine = \"[\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+}
+
 UMBRIEL_TEST(windowInitialTitleMatcherLoadsRegexAndRejectsInvalidValues) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -3586,6 +3709,46 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
       store.config().workspaceRules.size() == 1
       && store.config().workspaceRules[0].layout.clientMaximize == umbriel::ClientMaximize::Edges
   );
+}
+
+UMBRIEL_TEST(layoutNewFloatingPlacementResolvesWorkspaceOverridesAndReloadInheritance) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto resolve = [&store](std::string_view name) {
+    return umbriel::resolveWorkspaceLayout(
+        store.config(), {.connector = "DP-1", .make = {}, .model = {}, .serial = {}}, name, 0
+    );
+  };
+  using umbriel::NewFloatingPlacement;
+
+  file.write("[layout]\n");
+  CHECK(store.reload().success);
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
+
+  file.write(R"(
+[layout]
+new_floating_placement = "cursor"
+[[workspace]]
+name = "dev"
+layout.new_floating_placement = "remaining"
+[[workspace]]
+name = "other"
+layout.new_floating_placement = "random"
+)");
+  const auto loaded = store.reload();
+  CHECK(loaded.success);
+  CHECK(loaded.effects.workspaceLayout);
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Cursor);
+  CHECK(resolve("dev").newFloatingPlacement == NewFloatingPlacement::Remaining);
+  CHECK(resolve("other").newFloatingPlacement == NewFloatingPlacement::Random);
+
+  file.write("[layout]\nnew_floating_placement = \"somewhere\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "layout.new_floating_placement"));
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
 }
 
 UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
@@ -6081,15 +6244,17 @@ layout.stacking.drop_zones = false
 UMBRIEL_TEST(dropZoneActionsMapToTheirRegion) {
   umbriel::DropZoneActions actions;
   actions.left = DropZoneAction::Maximize;
+  actions.right = DropZoneAction::Edges;
   actions.topRight = DropZoneAction::None;
   CHECK(actions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Maximize);
+  CHECK(actions.forRegion(umbriel::WindowRegion::Right) == DropZoneAction::Edges);
   CHECK(actions.forRegion(umbriel::WindowRegion::TopRight) == DropZoneAction::None);
   // A region nobody set keeps the default.
   CHECK(actions.forRegion(umbriel::WindowRegion::Bottom) == DropZoneAction::Region);
   CHECK(actions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::Region);
 }
 
-UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
+UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheFourActions) {
   const TempConfig file;
   file.write("[layout.stacking]\n");
   ConfigStore& store = umbriel::configStore();
@@ -6107,10 +6272,11 @@ UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
     return true;
   };
   CHECK(allRegion(umbriel::resolveGlobalLayout(store.config())));
-  file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nbottom_left = \"none\"\n");
+  file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nright = \"edges\"\nbottom_left = \"none\"\n");
   CHECK(store.reload().success);
   const umbriel::ResolvedLayoutConfig resolved = umbriel::resolveGlobalLayout(store.config());
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Top) == DropZoneAction::Maximize);
+  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Right) == DropZoneAction::Edges);
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::None);
   // The regions nobody named keep the default.
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Region);
@@ -6148,6 +6314,10 @@ name = "maximizing"
 layout.mode = "stacking"
 layout.stacking.drop_zone_actions.top = "maximize"
 [[workspace]]
+name = "edges"
+layout.mode = "stacking"
+layout.stacking.drop_zone_actions.top = "edges"
+[[workspace]]
 name = "closed"
 layout.mode = "stacking"
 layout.stacking.drop_zone_actions.top = "none"
@@ -6165,6 +6335,7 @@ layout.stacking.drop_zone_actions.top = "none"
   };
   CHECK(topOf("inherited") == DropZoneAction::Region);
   CHECK(topOf("maximizing") == DropZoneAction::Maximize);
+  CHECK(topOf("edges") == DropZoneAction::Edges);
   CHECK(topOf("closed") == DropZoneAction::None);
   // The regions nobody overrode keep the global value.
   CHECK(
@@ -6392,7 +6563,7 @@ UMBRIEL_TEST(overrideAppliesWithoutConfigFile) {
   const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
   const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
   ConfigStore& store = umbriel::configStore();
-  store.load(nullptr);
+  store.load(nullptr, nullptr, tree.path("data").c_str());
   CHECK(store.fileMissing());
   const size_t defaultBinds = store.config().keybinds.size();
   CHECK(defaultBinds > 0);
@@ -7001,6 +7172,60 @@ UMBRIEL_TEST(windowRuleContentOpacityParsesWithUnitBounds) {
   CHECK(store.config().windowRules[1].contentOpacity == 1.0);
   CHECK(containsDiagnostic(store, "content_opacity = -0.1 out of range, clamped to 0"));
   CHECK(containsDiagnostic(store, "content_opacity = 1.1 out of range, clamped to 1"));
+}
+
+UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {
+  const TempConfig file;
+  file.write("[appearance.title_bar]\nmode = \"on\"\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  const auto& defaults = store.config().appearance.titleBar.actions;
+  CHECK(defaults.doubleClick.has_value());
+  CHECK_EQ(defaults.doubleClick->action, umbriel::KeybindAction::ToggleMaximize);
+  CHECK(!defaults.middleClick.has_value());
+  CHECK(!defaults.rightClick.has_value());
+  CHECK(!defaults.scrollUp.has_value());
+  CHECK(!defaults.scrollDown.has_value());
+
+  file.write(
+      "[appearance.title_bar.actions]\n"
+      "double_click = \"\"\n"
+      "middle_click = \"window-close\"\n"
+      "right_click = \"window-toggle-floating\"\n"
+      "scroll_up = \"workspace-previous\"\n"
+      "scroll_down = \"workspace-next\"\n"
+  );
+  CHECK(store.reload().success);
+  const auto& custom = store.config().appearance.titleBar.actions;
+  CHECK(!custom.doubleClick.has_value());
+  CHECK(custom.middleClick.has_value());
+  CHECK_EQ(custom.middleClick->action, umbriel::KeybindAction::WindowClose);
+  CHECK(custom.rightClick.has_value());
+  CHECK_EQ(custom.rightClick->action, umbriel::KeybindAction::ToggleFloating);
+  CHECK(custom.scrollUp.has_value());
+  CHECK_EQ(custom.scrollUp->action, umbriel::KeybindAction::WorkspacePrevious);
+  CHECK(custom.scrollDown.has_value());
+  CHECK_EQ(custom.scrollDown->action, umbriel::KeybindAction::WorkspaceNext);
+
+  file.write("[appearance.title_bar.actions]\nmiddle_click = \"not-a-real-action\"\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().appearance.titleBar.actions.middleClick.has_value());
+  CHECK(containsDiagnostic(store, "invalid appearance.title_bar.actions.middle_click"));
+
+  file.write(
+      "[[scratchpad]]\n"
+      "name = \"term\"\n"
+      "[appearance.title_bar.actions]\n"
+      "middle_click = \"scratchpad-toggle term\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.titleBar.actions.middleClick.has_value());
+  CHECK_EQ(store.config().appearance.titleBar.actions.middleClick->action, umbriel::KeybindAction::ScratchpadToggle);
+  const auto* scratchpadArg =
+      umbriel::payloadIf<umbriel::ScratchpadArg>(*store.config().appearance.titleBar.actions.middleClick);
+  CHECK(scratchpadArg != nullptr);
+  CHECK_EQ(scratchpadArg->name, "term");
 }
 
 int main() { return RUN_TESTS(); }
