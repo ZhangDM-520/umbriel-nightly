@@ -110,7 +110,8 @@ namespace umbriel {
     void restoreHidden();
     bool restoreFocused(std::string_view name);
     bool restoreToWorkspace(View* view, Workspace* workspace, bool deferTransition = false);
-    // Start the scratchpad restore fade if `view` is now visible on an active workspace, or snap it opaque.
+    // Start the scratchpad restore fade if `view` is now visible on an active workspace, or snap it opaque. A caller
+    // that activates the workspace after the restore calls it again.
     void finishRestoreTransition(View& view) const;
     bool focusNext(std::string_view name);
     // Show one window of the scratchpad at a time: the one after (`direction` > 0) or before the window on show,
@@ -242,6 +243,7 @@ namespace umbriel {
         View* view, const wlr_box& previousArea, const wlr_box& targetArea, bool proportionalSize,
         bool reposition = true
     );
+    // When `transition` is Deferred, leaves the view opacity alone for finishRestoreTransition().
     bool restoreView(
         View* view, Output* fallback, bool focus, Workspace* target, RestoreTransition transition,
         bool allowCarried = false

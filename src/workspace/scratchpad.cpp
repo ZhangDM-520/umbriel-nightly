@@ -1740,9 +1740,14 @@ namespace umbriel {
       return false;
     }
     const Scratchpad* scratchpad = findScratchpad(name);
-    return restoreView(
-        view, scratchpad != nullptr ? scratchpad->output : nullptr, true, nullptr, RestoreTransition::Animated
-    );
+    if (!restoreView(
+            view, scratchpad != nullptr ? scratchpad->output : nullptr, true, nullptr, RestoreTransition::Deferred
+        )) {
+      return false;
+    }
+    // After the focus, which activates the window's saved workspace.
+    finishRestoreTransition(*view);
+    return true;
   }
 
   bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace, bool deferTransition) {

@@ -75,6 +75,8 @@ enabled = false
 
 Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and `curve`. A spring curve chooses its own duration, so `duration_ms` has no effect on that event.
 
+A [window rule](window-rules-animation.md) can override a window's own events for the windows it matches, so one application or layout can animate differently. The workspace timeline and every other window keep the global values.
+
 ## Event tables
 
 | Table                          | Additional fields                                                   | Transition                                                                     |
@@ -83,7 +85,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.windows_out]`      | `style`, `scale`                                                    | Window closing                                                                 |
 | `[animation.windows_minimize]` | `scale`, and no `effect`                                            | Floating window minimizing and restoring                                       |
 | `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore                           |
-| `[animation.windows_resize]`   | none, and no `effect`                                               | Size during the same changes                                                   |
+| `[animation.windows_resize]`   | `physics`, and no `effect`                                          | Size during the same changes                                                   |
 | `[animation.windows_opacity]`  | none, and no `effect`                                               | Window opacity changes, and backdrop blur on focus changes                     |
 | `[animation.workspaces]`       | `style`                                                             | Workspace switching                                                            |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement                              |
@@ -94,7 +96,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.layers]`           | none                                                                | Layer-shell map and unmap                                                      |
 | `[animation.windows_drag]`     | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                                                   |
 
-`windows_minimize` fades a minimizing floating window out while it shrinks to `scale` toward the bottom center of its output's usable area; `scale = 1.0` fades without shrinking. A restore plays the same timeline back from wherever the window is drawn. The window's state changes at once: it reports `minimized` and takes no input while it is still fading.
+`windows_minimize` controls how floating windows minimize and restore. A panel on the same output can supply a minimize target such as a dock icon or a taskbar button (`set_rectangle` in `zwlr_foreign_toplevel_handle_v1`). The window tapers toward that target, drawing in the nearest edge first and fading as it arrives. Without a target, the window shrinks to `scale` toward the bottom center of the usable area as it fades. Set `scale = 1.0` to fade in place in either case. Restoring reverses the motion, even partway through. The window reports `minimized` and stops accepting input as soon as minimization begins.
 
 `windows_in` accepts `popin`, `zoom`, `slide`, `fade`, or `none`. `windows_out` accepts `fade`, `slide`, `popin`, or `zoom`. `workspaces` accepts `slide` or `reveal` (see [Workspace reveal](#workspace-reveal)). `scale` applies to `popin`: an opening window grows from it to full size, and a closing window shrinks toward it, while both fade.
 
@@ -108,7 +110,7 @@ When a tiled window closes while `windows_out` is disabled, its last frame stays
 
 Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled, and `blur_strength` scales that blur from 0.0 (none) to 1.0 (the full `[appearance.blur]` strength).
 
-A window leaving a scratchpad for a workspace fades in there over the same curve that hid it, starting transparent even when the pad was on screen. A silent move to a workspace that is not active, and a restore that an output loss or a removed `[[scratchpad]]` performs, show the window at full opacity instead.
+A window leaving a scratchpad for a workspace fades in there over the same curve that hid it, starting transparent even when the pad was on screen. A move to a workspace that is not active, and a restore that an output loss or a removed `[[scratchpad]]` performs, show the window at full opacity instead.
 
 Dialogs `dim` works the same way: it is the opacity, 0.0 to 1.0 and `0.3` by default, of the black shade over a window while a modal dialog is attached to it (see [Dialogs](window-states.md#dialogs)). The shade fades in when the dialog attaches and out when it leaves, and stays without a fade when animation is disabled.
 
@@ -231,6 +233,8 @@ The tuning keys shape the sheet; out-of-range values are clamped to their range 
 | `settle_after_pause_s` | 0.25    | 0.1 to 5.0     | Rendering pause after which the sheet snaps back to rest. Ordinary frames never trigger it at any refresh rate. |
 
 Only the window's own content deforms; its drop shadow follows that deformation within the window's shadow bounds. Re-grabbing a window while it settles continues its motion. Under the default `popin` style, or under `zoom`, the closing snapshot's clip grows by the deformation margin, so a client-side decoration extending past the window's geometry can remain visible within that margin while the snapshot fades.
+
+Set `physics = true` under `[animation.windows_resize]` (default `false`) to bend floating windows the same way while you resize them with the pointer: the opposite edge or corner stays in place, and the dragged edge trails and settles after release. Tiled windows stay rigid. It uses the tuning keys under `[animation.windows_drag]` and needs the animation master switch, but works even with `[animation.windows_resize] enabled = false`.
 
 ## Workspace reveal
 
