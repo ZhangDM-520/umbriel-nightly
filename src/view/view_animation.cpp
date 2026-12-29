@@ -77,6 +77,10 @@ namespace umbriel {
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
+  float View::xwaylandOpacity() const { return m_xsurface != nullptr ? m_xsurface->opacity : 1.0F; }
+
+  float View::surfaceOpacity() const { return effectiveContentOpacity() * xwaylandOpacity(); }
+
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
     if (m_xsurface != nullptr) {
@@ -91,6 +95,9 @@ namespace umbriel {
       return true;
     }
     if (m_contentRuleOpacity.current() < 1.0) {
+      return false;
+    }
+    if (xwaylandOpacity() < 1.0F) {
       return false;
     }
     if (const wlr_alpha_modifier_surface_v1_state* clientAlpha = wlr_alpha_modifier_v1_get_surface_state(surface);
@@ -132,6 +139,47 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
   }
 
+  void View::applyOpacityTarget(double target, double contentTarget) {
+    const auto& opacityAnimation = config().animation.windowsOpacity;
+    const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
+    const auto now = static_cast<double>(m_server->animationClockMsec());
+    const auto update = [&](AnimatedValue& value, double next) {
+      if (animate && value.target() != next) {
+        value.tick(now);
+        value.retarget(next, opacityAnimation.durationMs, opacityAnimation.curve);
+        value.tick(now);
+        scheduleFrame();
+      } else if (!animate || value.target() != next) {
+        value.snap(next);
+      }
+    };
+    update(m_ruleOpacity, target);
+    update(m_contentRuleOpacity, contentTarget);
+    setFadeAlpha(m_fadeAlpha);
+    m_presentation.setFullscreenOpaque(fullscreenOpaque());
+    updateBlur();
+    if (m_workspace != nullptr) {
+      m_workspace->syncViewPresentation(this);
+    }
+  }
+
+  void View::setOpacityOverride(double opacity) {
+    m_opacityOverride = std::clamp(opacity, 0.0, 1.0);
+    applyOpacityTarget(*m_opacityOverride, *m_opacityOverride);
+  }
+
+  void View::modifyOpacityOverride(double delta) { setOpacityOverride(m_ruleOpacity.target() + delta); }
+
+  void View::clearOpacityOverride() {
+    if (!m_opacityOverride.has_value()) {
+      return;
+    }
+    m_opacityOverride.reset();
+    const auto rule = resolvedRules();
+    const double target = rule.opacity.value_or(1.0);
+    applyOpacityTarget(target, rule.contentOpacity.value_or(target));
+  }
+
   void View::applyEffectiveOpacity() {
     if (m_sceneTree == nullptr) {
       return;
@@ -139,7 +187,7 @@ namespace umbriel {
     // When a held snapshot masks this view without an active resize crossfade, hide the live surface so
     // semi-transparent surfaces do not double-composite. When a crossfade is bound, its empty output clip hides it
     // while letting frozen history capture the unattenuated pre-resize frame.
-    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveContentOpacity();
+    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : surfaceOpacity();
     if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, opacity)) {
       kLog.error("failed to store compositor surface opacity");
       wl_resource_post_no_memory(rootSurface()->resource);
@@ -796,15 +844,16 @@ namespace umbriel {
     m_openingSlide = 0;
     if (!animation.enabled
         || !open.enabled
-        || (open.style == "none" && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr)) {
+        || (open.style == WindowAnimationStyle::None
+            && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr)) {
       m_fade.snap(1.0);
       setFadeAlpha(1.0F);
     } else {
       m_fade.snap(0.0);
       m_fade.retarget(1.0, open.durationMs, open.curve);
       setFadeAlpha(0.0F);
-      if (!m_customFade && (open.style == "popin" || open.style == "zoom")) {
-        m_openingScale = std::clamp(open.style == "zoom" ? 0.5 : open.scale, 0.0, 1.0);
+      if (!m_customFade && (open.style == WindowAnimationStyle::Popin || open.style == WindowAnimationStyle::Zoom)) {
+        m_openingScale = std::clamp(open.style == WindowAnimationStyle::Zoom ? 0.5 : open.scale, 0.0, 1.0);
       }
       scheduleFrame();
     }
@@ -1303,7 +1352,7 @@ namespace umbriel {
       const bool builtInSlide = !m_inScratchpad
           && !m_minimizeFade
           && !m_customFade
-          && config().animation.windowsIn.style == "slide"
+          && config().animation.windowsIn.style == WindowAnimationStyle::Slide
           && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
