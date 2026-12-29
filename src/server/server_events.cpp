@@ -38,73 +38,25 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("server");
 
-    wlr_xdg_toplevel_decoration_v1_mode resolvedDecorationMode(wlr_xdg_toplevel_decoration_v1* decoration) {
-      // Only clients whose connection prefers SSD can see the manager. Honor
-      // an explicit request, otherwise keep the server-side preference.
-      wlr_xdg_toplevel_decoration_v1_mode mode = decoration->requested_mode;
-      if (mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE) {
-        mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-      }
-      return mode;
-    }
-
     struct XdgDecorationWatch {
       wlr_xdg_toplevel_decoration_v1* decoration = nullptr;
-      wlr_xdg_toplevel_decoration_v1_mode pendingMode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
       wl_listener requestMode{};
-      wl_listener surfaceCommit{};
       wl_listener destroy{};
     };
 
-    void clearDecorationCommit(XdgDecorationWatch* watch) {
-      if (watch->surfaceCommit.notify == nullptr) {
+    void applyXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+      if (decoration->toplevel == nullptr) {
         return;
       }
-      wl_list_remove(&watch->surfaceCommit.link);
-      watch->surfaceCommit.notify = nullptr;
-    }
-
-    void onDecorationSurfaceCommit(wl_listener* listener, void* /*data*/) {
-      XdgDecorationWatch* watch;
-      watch = wl_container_of(listener, watch, surfaceCommit);
-      if (watch->decoration == nullptr
-          || watch->decoration->toplevel == nullptr
-          || !watch->decoration->toplevel->base->initial_commit) {
-        return;
+      if (View* view = View::fromSurface(decoration->toplevel->base->surface)) {
+        view->setXdgDecoration(decoration);
       }
-      wlr_xdg_toplevel_decoration_v1_set_mode(watch->decoration, watch->pendingMode);
-      clearDecorationCommit(watch);
-    }
-
-    void applyXdgDecorationMode(XdgDecorationWatch* watch) {
-      if (watch == nullptr || watch->decoration == nullptr || watch->decoration->toplevel == nullptr) {
-        return;
-      }
-      wlr_xdg_surface* surface = watch->decoration->toplevel->base;
-      if (surface == nullptr) {
-        return;
-      }
-      watch->pendingMode = resolvedDecorationMode(watch->decoration);
-      if (View* view = View::fromSurface(surface->surface)) {
-        view->setXdgDecorationPreference(watch->pendingMode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-      }
-      // set_mode schedules a configure; that asserts unless the xdg_surface is ready.
-      if (surface->initialized) {
-        clearDecorationCommit(watch);
-        wlr_xdg_toplevel_decoration_v1_set_mode(watch->decoration, watch->pendingMode);
-        return;
-      }
-      if (watch->surfaceCommit.notify != nullptr) {
-        return;
-      }
-      watch->surfaceCommit.notify = onDecorationSurfaceCommit;
-      wl_signal_add(&surface->surface->events.commit, &watch->surfaceCommit);
     }
 
     void onDecorationRequestMode(wl_listener* listener, void* /*data*/) {
       XdgDecorationWatch* watch;
       watch = wl_container_of(listener, watch, requestMode);
-      applyXdgDecorationMode(watch);
+      applyXdgDecoration(watch->decoration);
     }
 
     void onDecorationDestroy(wl_listener* listener, void* /*data*/) {
@@ -113,13 +65,12 @@ namespace umbriel {
       if (watch->decoration != nullptr) {
         if (watch->decoration->toplevel != nullptr && watch->decoration->toplevel->base != nullptr) {
           if (View* view = View::fromSurface(watch->decoration->toplevel->base->surface)) {
-            view->setXdgDecorationPreference(std::nullopt);
+            view->setXdgDecoration(nullptr);
           }
         }
         watch->decoration->data = nullptr;
       }
       wl_list_remove(&watch->requestMode.link);
-      clearDecorationCommit(watch);
       wl_list_remove(&watch->destroy.link);
       delete watch;
     }
@@ -167,37 +118,77 @@ namespace umbriel {
     return nullptr;
   }
 
+  namespace {
+    // wlroots sends no frame callbacks to a surface no output draws, such as one in a column scrolled off every output.
+    bool hasUndrawnSurface(const View& view) {
+      bool undrawn = false;
+      wlr_scene_node_for_each_buffer(
+          &view.sceneTree()->node,
+          [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+            if (buffer->primary_output == nullptr && wlr_scene_surface_try_from_buffer(buffer) != nullptr) {
+              *static_cast<bool*>(userData) = true;
+            }
+          },
+          &undrawn
+      );
+      return undrawn;
+    }
+
+    // Behind a session lock or on a powered-off output, every presented window is undrawn. Nobody can see it or
+    // anything that waits on it, so it goes without callbacks instead of drawing through the night.
+    bool pacesUndrawn(const Server& server, const View& view) {
+      const Output* output = view.currentOutput();
+      return !server.sessionLocked() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
+    }
+
+    bool needsBackgroundRender(const Server& server, const View& view) {
+      return view.mapped() && view.backgroundRender() && (!view.presented() || pacesUndrawn(server, view));
+    }
+
+    void sendUndrawnFrameDone(const View& view, timespec& now) {
+      wlr_scene_node_for_each_buffer(
+          &view.sceneTree()->node,
+          [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+            wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+            if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
+              wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
+            }
+          },
+          &now
+      );
+    }
+  } // namespace
+
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
-  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure.
+  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure or are X11.
   int Server::onBackgroundFrameTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
 
+    bool windowWaiting = false;
     for (const auto& view : self->m_registry.all()) {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
-      // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
-      // still owes, such as a resize while hidden.
-      if (!view->mapped() || view->backgroundRender() || (view->suspended() && !view->configureOutstanding())) {
+      // and a background_render view no output draws from its own faster tick. A suspended one gets them only to commit
+      // a configure it still owes, such as a resize while hidden.
+      if (!view->mapped() || (view->suspended() && !view->configureOutstanding())) {
+        continue;
+      }
+      if (needsBackgroundRender(*self, *view)) {
         continue;
       }
       if (view->presented()) {
-        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it only while it
-        // owes a configure, or a client that renders on the callback never commits it.
-        if (view->configureOutstanding()) {
-          wlr_scene_node_for_each_buffer(
-              &view->sceneTree()->node,
-              [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
-                wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-                if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
-                  wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
-                }
-              },
-              &now
-          );
+        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it while it owes a
+        // configure, or a client that renders on the callback never commits it. Tick an X11 window regardless: it
+        // cannot be suspended, and without callbacks Xwayland completes each synchronous Present only on its one-second
+        // fallback, stalling clients that pace all their drawing on one window.
+        if (view->configureOutstanding() || (view->xwayland() && pacesUndrawn(*self, *view))) {
+          windowWaiting = true;
+          sendUndrawnFrameDone(*view, now);
         }
         continue;
       }
+      windowWaiting = true;
       view->forEachSurface(
           [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
             wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
@@ -206,14 +197,25 @@ namespace umbriel {
       );
     }
 
-    if (self->m_backgroundFrameTimer != nullptr) {
-      wl_event_source_timer_update(self->m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
+    self->m_backgroundFrameTimerArmed = false;
+    if (windowWaiting) {
+      self->armBackgroundFrameTimer();
     }
+    // Scrolling a column off its output schedules no suspension sync, so the faster tick starts from here.
+    self->dispatchBackgroundFrames();
     return 0;
   }
 
+  void Server::armBackgroundFrameTimer() {
+    // An armed timer keeps its deadline, so a stream of changes cannot postpone the tick.
+    if (m_backgroundFrameTimer != nullptr && !m_backgroundFrameTimerArmed) {
+      m_backgroundFrameTimerArmed =
+          wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs) == 0;
+    }
+  }
+
   namespace {
-    // A hidden background_render window's callback interval: its output's refresh period, or 60 Hz when the output
+    // An undrawn background_render window's callback interval: its output's refresh period, or 60 Hz when the output
     // reports none (headless and nested outputs).
     int backgroundRenderIntervalMs(const View& view) {
       const Output* output = view.currentOutput();
@@ -222,10 +224,6 @@ namespace umbriel {
         return 16;
       }
       return std::max(1, (1'000'000 + refreshMhz / 2) / refreshMhz);
-    }
-
-    bool needsBackgroundRender(const View& view) {
-      return view.mapped() && view.backgroundRender() && !view.presented();
     }
   } // namespace
 
@@ -244,7 +242,7 @@ namespace umbriel {
     int delay = 0;
     for (const auto& view : m_registry.all()) {
       std::optional<int64_t>& lastTick = view->m_lastBackgroundTickMsec;
-      if (!needsBackgroundRender(*view)) {
+      if (!needsBackgroundRender(*this, *view)) {
         lastTick.reset();
         continue;
       }
@@ -254,12 +252,16 @@ namespace umbriel {
       if (!lastTick) {
         lastTick = nowMsec;
       } else if (nowMsec >= *lastTick + interval) {
-        view->forEachSurface(
-            [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
-              wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
-            },
-            &now
-        );
+        if (view->presented()) {
+          sendUndrawnFrameDone(*view, now);
+        } else {
+          view->forEachSurface(
+              [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
+                wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
+              },
+              &now
+          );
+        }
         *lastTick += interval;
         if (nowMsec >= *lastTick + interval) {
           *lastTick = nowMsec;
@@ -289,6 +291,7 @@ namespace umbriel {
       view->syncSuspendedState();
     }
     server->dispatchBackgroundFrames();
+    server->armBackgroundFrameTimer();
   }
 
   bool Server::viewRenderedOffscreen(const View& view) const {
@@ -405,10 +408,10 @@ namespace umbriel {
 
     // Re-init every output's render pipeline with the new renderer/allocator, and force
     // a fresh frame so damage tracking rebuilds from scratch.
+    const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
     for (const auto& output : m_outputs) {
-      wlr_output* wlrOutput = output->wlr();
-      wlr_output_init_render(wlrOutput, newAllocator, newRenderer);
-      wlr_output_schedule_frame(wlrOutput);
+      output->initRender();
+      wlr_output_schedule_frame(output->wlr());
     }
 
     // Toplevel capture sources own private outputs bound to the old renderer; rebind them before it is destroyed.
@@ -418,6 +421,9 @@ namespace umbriel {
       }
     }
 
+    for (wlr_allocator* allocator : oldDisplayGpuAllocators) {
+      wlr_allocator_destroy(allocator);
+    }
     wlr_allocator_destroy(oldAllocator);
     wlr_renderer_destroy(oldRenderer);
 
@@ -565,7 +571,7 @@ namespace umbriel {
     wl_signal_add(&decoration->events.request_mode, &watch->requestMode);
     watch->destroy.notify = onDecorationDestroy;
     wl_signal_add(&decoration->events.destroy, &watch->destroy);
-    applyXdgDecorationMode(watch);
+    applyXdgDecoration(decoration);
     (void)self;
   }
 
@@ -923,6 +929,23 @@ namespace umbriel {
       m_ipc->cancelOutputPreview();
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
+    // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
+    if (m_greeterLayout && m_greeter.login() && !m_greeterLayoutIdle) {
+      m_greeterLayoutIdle = wl_event_loop_add_idle(
+          wl_display_get_event_loop(m_display),
+          [](void* data) {
+            auto* server = static_cast<Server*>(data);
+            server->m_greeterLayoutIdle = nullptr;
+            if (!server->stopping()) {
+              server->finishGreeterLayout();
+            }
+          },
+          this
+      );
+      if (!m_greeterLayoutIdle) {
+        finishGreeterLayout();
+      }
+    }
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);

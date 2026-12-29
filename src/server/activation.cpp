@@ -276,7 +276,7 @@ namespace umbriel {
                            : (entry->mapped() ? (focusOnActivate && !launchAway ? "focus" : "urgent") : "defer")
         );
         if (alreadyFocused) {
-          entry->setUrgent(false);
+          entry->acknowledgeAttention();
         } else if (!entry->mapped()) {
           entry->deferActivation(trusted);
         } else if (focusOnActivate && !launchAway) {
@@ -530,8 +530,8 @@ namespace umbriel {
       }
     }
 
-    // Defer inherited XDG_ACTIVATION_TOKEN claims until first map so an explicit activation request can claim the
-    // destination earlier (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
+    // Claimed at the opening configure or first map, so an explicit activation request can claim the destination
+    // earlier (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
     if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
       view.m_inheritedActivationToken = std::move(tokenName);

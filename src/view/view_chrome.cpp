@@ -32,6 +32,17 @@ extern "C" {
 namespace umbriel {
   namespace {
     constexpr Logger kLog("view");
+
+    // An explicit request is always honored. A client without a preference draws its own controls when title bars are
+    // off, so it is never left without any (rule/decoration_no_preference).
+    wlr_xdg_toplevel_decoration_v1_mode
+    resolvedDecorationMode(const wlr_xdg_toplevel_decoration_v1& decoration, TitleBarMode mode) {
+      if (decoration.requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE) {
+        return decoration.requested_mode;
+      }
+      return mode == TitleBarMode::Off ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                                       : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    }
   } // namespace
 
   int View::titleBarHeight() const {
@@ -77,12 +88,32 @@ namespace umbriel {
     refitFloatingMaximized();
   }
 
-  void View::setXdgDecorationPreference(std::optional<bool> serverSide) {
-    if (m_xdgDecorationPreference == serverSide) {
+  void View::setXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+    m_xdgDecoration = decoration;
+    std::optional<bool> serverSide;
+    if (decoration != nullptr) {
+      serverSide = decoration->requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    }
+    if (m_xdgDecorationPreference != serverSide) {
+      m_xdgDecorationPreference = serverSide;
+      refreshTitleBar();
+    }
+    // Every request gets an answer, even an unchanged one. Before the initial commit, the opening configure answers.
+    if (decoration != nullptr && decoration->toplevel->base->initialized) {
+      wlr_xdg_toplevel_decoration_v1_set_mode(
+          decoration, resolvedDecorationMode(*decoration, m_titleBarMode.value_or(config().appearance.titleBar.mode))
+      );
+    }
+  }
+
+  void View::syncXdgDecorationMode(TitleBarMode mode) {
+    if (m_xdgDecoration == nullptr || !m_xdgDecoration->toplevel->base->initialized) {
       return;
     }
-    m_xdgDecorationPreference = serverSide;
-    refreshTitleBar();
+    const auto resolved = resolvedDecorationMode(*m_xdgDecoration, mode);
+    if (resolved != m_xdgDecoration->scheduled_mode) {
+      wlr_xdg_toplevel_decoration_v1_set_mode(m_xdgDecoration, resolved);
+    }
   }
 
   void View::setLegacyDecorationPreference(std::optional<bool> serverSide) {
@@ -244,16 +275,18 @@ namespace umbriel {
 
   void View::retargetFocusShade(bool focusChanged) {
     const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
+    const auto& dim = dimUnfocusedAnimation();
     const double target = m_borderFocusedState || !m_mapped ? 1.0 : 1.0 - dim.dim;
     const bool fades = m_mapped && animation.enabled && dim.enabled;
     // A running fade lands at once when a reload turns fading off.
     if (!focusChanged && target == m_focusDim.target() && (fades || !m_focusDim.animating())) {
       return;
     }
-    // A preset on the event plays on every focus change, even one that leaves the shade where it is.
-    const bool moves =
-        target != m_focusDim.current() || effectRegistry().animationEffect(AnimationEvent::DimUnfocused) != nullptr;
+    // A preset on the event plays on every focus change, even one that leaves the shade where it is. A rule's own
+    // selection counts too, so `dim = 0` with a rule-selected shader still runs.
+    const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
+    const bool resolvedPreset = effectRegistry().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
+    const bool moves = target != m_focusDim.current() || resolvedPreset;
     if (focusChanged && fades && moves) {
       m_focusDim.retarget(target, dim.durationMs, dim.curve);
       if (const Output* out = currentOutput()) {
@@ -317,7 +350,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const Config::Colors::Border& colors = m_decoration.borderColors();
     const auto& targetBase = m_borderFocusedState ? colors.focused : colors.unfocused;
-    const auto& border = animation.border;
+    const auto& border = borderAnimation();
     const bool borderAnimates = m_mapped && animation.enabled && border.enabled && borderInset() > 0;
     const auto update = [&](AnimatedColor& value, const auto& target, bool focusEvent) {
       if (borderAnimates && (focusChanged || value.animating())) {
@@ -570,7 +603,7 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, surfaceOpacity(), surfaceBlurAlpha(),
         options, clientBlur
     );
   }
