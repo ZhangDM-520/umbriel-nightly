@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "output/output.h"
+#include "scene/glass_shape.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -15,6 +16,7 @@ extern "C" {
 
 namespace umbriel {
   namespace {
+    static_assert(kMaxMaterialPasses == FX_MATERIAL_MAX_PASSES);
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
@@ -37,6 +39,19 @@ namespace umbriel {
     // translucent windows and analytic shadows stay artifact-free.
     constexpr const char* kResizeCrossfade = R"(vec4 animation(vec2 uv) {
     return mix(umbriel_sample_previous(uv), umbriel_sample(uv), umbriel_clamped_progress);
+})";
+
+    // Interpolate the window's two end spans with a flat tangent at each end. Inverse mapping keeps the
+    // window and its decoration on the same curve. Horizontal motion uses transposed coordinates.
+    constexpr const char* kMinimizeTaper = R"(uniform vec4 umbriel_minimize_edges;
+vec4 animation(vec2 uv) {
+  bool side = umbriel_direction < 0.0;
+  vec2 p = side ? uv.yx : uv;
+  vec2 span = mix(umbriel_minimize_edges.xy, umbriel_minimize_edges.zw, smoothstep(0.0, 1.0, p.y));
+  float across = (p.x - span.x) / max(span.y - span.x, 0.00001);
+  float distanceToEdge = min(p.x - span.x, span.y - p.x) * (side ? umbriel_size.y : umbriel_size.x);
+  vec2 source = vec2(clamp(across, 0.0, 1.0), p.y);
+  return umbriel_sample(side ? source.yx : source) * clamp(distanceToEdge + 0.5, 0.0, 1.0);
 })";
 
     // The drag slot's built-in program. uv spans the drawn rectangle (node plus
@@ -72,10 +87,28 @@ vec4 animation(vec2 uv) {
     // Slide keeps per-buffer alpha: its opacity curve differs from the lifecycle progress.
     bool builtinFadeApplies(const Config::Animation& settings, AnimationEvent event) {
       return settings.enabled
-          && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && settings.windowsIn.style != "slide")
+          && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && !settings.windowsIn.isSlide())
               || (event == AnimationEvent::WindowsOut
                   && settings.windowsOut.enabled
-                  && settings.windowsOut.style != "slide"));
+                  && !settings.windowsOut.isSlide()));
+    }
+
+    // The events a rule can enable for one window at a time; every other event is gated by its own global flag.
+    bool isPerWindowAnimation(AnimationEvent event) {
+      switch (event) {
+      case AnimationEvent::WindowsIn:
+      case AnimationEvent::WindowsOut:
+      case AnimationEvent::WindowsMove:
+      case AnimationEvent::Border:
+      case AnimationEvent::DimUnfocused:
+        return true;
+      default:
+        return false;
+      }
+    }
+
+    bool deformationEnabled(const Config::Animation& settings) {
+      return settings.enabled && (settings.windowsDrag.physics || settings.windowsResize.physics);
     }
 
     fx_effect_kind toFxKind(EffectKind kind) {
@@ -97,7 +130,10 @@ vec4 animation(vec2 uv) {
     }
 
     template <typename Value>
-    void bind(wlr_scene_node* node, AnimationEvent event, const Value& value, float progress, float direction) {
+    void bind(
+        wlr_scene_node* node, AnimationEvent event, const Value& value, float progress, float direction,
+        const std::string* effectOverride, bool builtinFade
+    ) {
       if (node == nullptr) {
         return;
       }
@@ -108,11 +144,12 @@ vec4 animation(vec2 uv) {
       parameters.transition_id = value.transitionId();
       std::ranges::copy(value.shaderSeed(), parameters.random_seed);
       EffectRegistry& registry = effectRegistry();
-      fx_effect_shader* shader = value.animating() ? registry.lifecycleEffect(event) : nullptr;
+      fx_effect_shader* shader =
+          value.animating() ? registry.lifecycleEffect(event, effectOverride, builtinFade) : nullptr;
       // A preset bound to this event gets the shared uniforms too: umbriel_time (when it reads it) and, for
       // palette = true, the [colors] palette. The built-in fade has no preset and reads neither.
       if (shader != nullptr) {
-        if (const EffectPreset* preset = registry.animationPreset(event)) {
+        if (const EffectPreset* preset = registry.animationPreset(event, effectOverride)) {
           registry.fillTimeUniforms(parameters, registry.clockSeconds(), *preset, shader);
         }
       }
@@ -135,6 +172,7 @@ vec4 animation(vec2 uv) {
     m_programs.clear();
     m_builtinFade.reset();
     m_resizeCrossfade.reset();
+    m_minimizeTaper.reset();
     dropDeformation();
     m_persistentReferenced = false;
     m_inPlaceReferenced = false;
@@ -196,6 +234,7 @@ vec4 animation(vec2 uv) {
     };
     add(settings.effects.border);
     add(settings.effects.window);
+    add(settings.effects.backdrop);
     add(settings.effects.screen);
     add(settings.effects.screenCast);
     add(settings.effects.cursor);
@@ -203,14 +242,43 @@ vec4 animation(vec2 uv) {
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
       add(rule.backdropEffect.value_or(""));
+      add(rule.animationWindowsInEffect.value_or(""));
+      add(rule.animationWindowsOutEffect.value_or(""));
+      add(rule.animationWindowsMoveEffect.value_or(""));
+      add(rule.animationBorderEffect.value_or(""));
+      add(rule.animationDimUnfocusedEffect.value_or(""));
+    }
+    for (const LayerRule& rule : settings.layerRules) {
+      add(rule.backdropEffect.value_or(""));
     }
     for (const OutputRule& rule : settings.outputs) {
       add(rule.screenEffect.value_or(""));
       add(rule.screenCastEffect.value_or(""));
     }
+    const auto ruleEnables = [&settings](AnimationEvent event) {
+      return std::ranges::any_of(settings.windowRules, [event](const WindowRule& rule) {
+        switch (event) {
+        case AnimationEvent::WindowsIn:
+          return rule.animationWindowsInEnabled.value_or(false);
+        case AnimationEvent::WindowsOut:
+          return rule.animationWindowsOutEnabled.value_or(false);
+        case AnimationEvent::WindowsMove:
+          return rule.animationWindowsMoveEnabled.value_or(false);
+        case AnimationEvent::Border:
+          return rule.animationBorderEnabled.value_or(false);
+        case AnimationEvent::DimUnfocused:
+          return rule.animationDimUnfocusedEnabled.value_or(false);
+        default:
+          return false;
+        }
+      });
+    };
     for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; ++slot) {
-      const auto binding = settings.animation.eventEffect(static_cast<AnimationEvent>(slot));
-      if (binding.effect != nullptr && settings.animation.enabled && binding.enabled) {
+      const auto event = static_cast<AnimationEvent>(slot);
+      const auto binding = settings.animation.eventEffect(event);
+      // A rule can enable a window whose global event is off, so that window keeps the event's global effect and
+      // prepare() compiles the preset it would use.
+      if (binding.effect != nullptr && settings.animation.enabled && (binding.enabled || ruleEnables(event))) {
         add(*binding.effect);
       }
     }
@@ -238,21 +306,48 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::compile(const EffectPreset& preset) {
     auto [slot, inserted] = m_programs.try_emplace(preset.name);
     Entry& entry = slot->second;
-    if (!inserted && entry.kind == preset.kind && entry.code == preset.shader.code) {
+    if (!inserted && entry.matches(preset)) {
       return;
     }
     entry.kind = preset.kind;
     entry.code = preset.shader.code;
+    entry.passes = preset.passes;
+    entry.backdropInput = preset.backdropInput;
+    entry.still = Entry::stillBorder(preset);
     entry.shader.reset();
     if (preset.inert()) {
       return;
     }
-    const std::string label =
-        preset.shader.file.empty() ? "effects.preset." + preset.name : preset.shader.file.string();
-    entry.shader = {
-        fx_effect_shader_create(m_renderer, toFxKind(preset.kind), preset.shader.code.c_str(), label.c_str()),
-        fx_effect_shader_unref
+    const auto compilePass = [&](const ShaderSource& source) {
+      const std::string label = source.file.empty() ? "effects.preset." + preset.name : source.file.string();
+      return std::unique_ptr<fx_effect_shader, decltype(&fx_effect_shader_unref)>{
+          fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), label.c_str()),
+          fx_effect_shader_unref
+      };
     };
+    entry.shader = compilePass(preset.shader);
+    if (entry.shader != nullptr) {
+      for (const auto& source : preset.passes) {
+        const auto pass = compilePass(source);
+        if (!fx_effect_shader_append_pass(entry.shader.get(), pass.get())) {
+          entry.shader.reset();
+          break;
+        }
+      }
+    }
+    if (entry.shader != nullptr && preset.kind == EffectKind::Backdrop) {
+      fx_effect_shader_set_backdrop_input(
+          entry.shader.get(), preset.backdropInput.blurRadius, preset.backdropInput.blurPasses,
+          preset.backdropInput.padding
+      );
+    }
+    // A still border leaves the window its analytic shadow. Casting one through the program would capture and blur
+    // the whole window again on every client commit, for a silhouette that never changes. A program that never reads
+    // umbriel_time is as still as one that holds it; one that reads audio or its previous frame can change without it.
+    const bool stillSilhouette = preset.kind == EffectKind::Border
+        && fx_effect_shader_cacheable(entry.shader.get())
+        && (entry.still || !fx_effect_shader_reads(entry.shader.get(), "umbriel_time"));
+    fx_effect_shader_set_shape_preserving(entry.shader.get(), stillSilhouette);
     if (entry.shader == nullptr) {
       kLog.error(
           "effect preset '{}' ({}) failed to compile; rendering plainly", preset.name, effectKindName(preset.kind)
@@ -266,6 +361,7 @@ vec4 animation(vec2 uv) {
       m_programs.clear();
       m_builtinFade.reset();
       m_resizeCrossfade.reset();
+      m_minimizeTaper.reset();
       dropDeformation();
       m_renderer = renderer;
     }
@@ -291,7 +387,17 @@ vec4 animation(vec2 uv) {
     });
     updateCursorActive();
     const bool fadeNeeded = builtinFadeApplies(settings.animation, AnimationEvent::WindowsIn)
-        || builtinFadeApplies(settings.animation, AnimationEvent::WindowsOut);
+        || builtinFadeApplies(settings.animation, AnimationEvent::WindowsOut)
+        || std::ranges::any_of(settings.windowRules, [](const WindowRule& rule) {
+                              // A rule-enabled animation needs the fade program even without a style, so prepare()
+                              // compiles it; without it the window appears at full opacity.
+                              return rule.animationWindowsInEnabled.value_or(false)
+                                  || rule.animationWindowsOutEnabled.value_or(false)
+                                  || rule.animationWindowsInStyle.has_value()
+                                  || rule.animationWindowsOutStyle.has_value()
+                                  || rule.animationWindowsInEffect.has_value()
+                                  || rule.animationWindowsOutEffect.has_value();
+                            });
     if (fadeNeeded && m_builtinFade == nullptr) {
       m_builtinFade = {
           fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kBuiltinFade, "animation.builtin_fade"),
@@ -301,7 +407,11 @@ vec4 animation(vec2 uv) {
     } else if (!fadeNeeded) {
       m_builtinFade.reset();
     }
-    const bool resizeNeeded = settings.animation.enabled && settings.animation.windowsResize.enabled;
+    const bool resizeNeeded = settings.animation.enabled
+        && (settings.animation.windowsResize.enabled
+            || std::ranges::any_of(settings.windowRules, [](const WindowRule& rule) {
+                 return rule.animationWindowsResizeEnabled.value_or(false);
+               }));
     if (resizeNeeded && m_resizeCrossfade == nullptr) {
       m_resizeCrossfade = {
           fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kResizeCrossfade, "animation.windows_resize"),
@@ -313,16 +423,29 @@ vec4 animation(vec2 uv) {
     } else if (!resizeNeeded) {
       m_resizeCrossfade.reset();
     }
-    if (!settings.animation.enabled || !settings.animation.windowsDrag.physics) {
+    const auto& minimize = settings.animation.windowsMinimize;
+    const bool taperNeeded = settings.animation.enabled && minimize.enabled && minimize.scale < 1.0;
+    if (taperNeeded && m_minimizeTaper == nullptr) {
+      m_minimizeTaper = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kMinimizeTaper, "animation.windows_minimize"),
+          fx_effect_shader_unref
+      };
+      if (m_minimizeTaper != nullptr) {
+        fx_effect_shader_set_bounded(m_minimizeTaper.get(), true);
+      }
+    } else if (!taperNeeded) {
+      m_minimizeTaper.reset();
+    }
+    if (!deformationEnabled(settings.animation)) {
       dropDeformation();
     } else if (!m_deformationCompiled) {
       m_deformationCompiled = true;
       m_deformation = {
-          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kDeformation, "animation.windows_drag"),
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kDeformation, "animation.deformation"),
           fx_effect_shader_unref
       };
       if (m_deformation == nullptr) {
-        kLog.error("the drag physics program failed to compile; dragged windows stay rigid");
+        kLog.error("the drag physics program failed to compile; dragged or resized windows stay rigid");
       } else {
         fx_effect_shader_set_bounded(m_deformation.get(), true);
       }
@@ -410,9 +533,7 @@ vec4 animation(vec2 uv) {
       return "inert";
     }
     const auto entry = m_programs.find(name);
-    if (entry == m_programs.end()
-        || entry->second.kind != configured->kind
-        || entry->second.code != configured->shader.code) {
+    if (entry == m_programs.end() || !entry->second.matches(*configured)) {
       return "unreferenced";
     }
     return entry->second.shader != nullptr ? "compiled" : "failed";
@@ -422,20 +543,27 @@ vec4 animation(vec2 uv) {
     return findEffectPreset(config().effects, name);
   }
 
-  fx_effect_shader* EffectRegistry::animationEffect(AnimationEvent event) const {
+  fx_effect_shader* EffectRegistry::animationEffect(AnimationEvent event, const std::string* effectOverride) const {
+    if (effectOverride != nullptr) {
+      return effectOverride->empty() ? nullptr : preset(*effectOverride, EffectKind::Animation);
+    }
     const Config::Animation& settings = config().animation;
     const auto binding = settings.eventEffect(event);
-    if (binding.effect == nullptr || !settings.enabled || !binding.enabled || binding.effect->empty()) {
+    // Per-window events are gated per window: a rule can enable one whose global flag is off, and that window still
+    // uses the event's global effect.
+    const bool applies = binding.enabled || isPerWindowAnimation(event);
+    if (binding.effect == nullptr || !settings.enabled || !applies || binding.effect->empty()) {
       return nullptr;
     }
     return preset(*binding.effect, EffectKind::Animation);
   }
 
-  fx_effect_shader* EffectRegistry::lifecycleEffect(AnimationEvent event) const {
-    if (fx_effect_shader* custom = animationEffect(event)) {
+  fx_effect_shader*
+  EffectRegistry::lifecycleEffect(AnimationEvent event, const std::string* effectOverride, bool builtinFade) const {
+    if (fx_effect_shader* custom = animationEffect(event, effectOverride)) {
       return custom;
     }
-    return builtinFadeApplies(config().animation, event) ? m_builtinFade.get() : nullptr;
+    return builtinFade ? m_builtinFade.get() : nullptr;
   }
 
   void EffectRegistry::dropDeformation() {
@@ -444,16 +572,17 @@ vec4 animation(vec2 uv) {
   }
 
   fx_effect_shader* EffectRegistry::deformationShader() const {
-    const Config::Animation& settings = config().animation;
-    return settings.enabled && settings.windowsDrag.physics ? m_deformation.get() : nullptr;
+    return deformationEnabled(config().animation) ? m_deformation.get() : nullptr;
   }
 
   fx_effect_shader* EffectRegistry::resizeCrossfadeShader() const {
-    const Config::Animation& settings = config().animation;
-    return settings.enabled && settings.windowsResize.enabled ? m_resizeCrossfade.get() : nullptr;
+    return config().animation.enabled ? m_resizeCrossfade.get() : nullptr;
   }
 
-  const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event) const {
+  const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event, const std::string* effectOverride) const {
+    if (effectOverride != nullptr) {
+      return effectOverride->empty() ? nullptr : findEffectPreset(config().effects, *effectOverride);
+    }
     const auto binding = config().animation.eventEffect(event);
     return binding.effect != nullptr && !binding.effect->empty() ? findEffectPreset(config().effects, *binding.effect)
                                                                  : nullptr;
@@ -468,6 +597,28 @@ vec4 animation(vec2 uv) {
       m_clockEpochSet = true;
     }
     return effectClockSeconds(now, m_clockEpochMsec);
+  }
+
+  void EffectRegistry::fillBackdropUniforms(
+      fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader,
+      const std::vector<GlassBody>* bodies
+  ) const {
+    fillTimeUniforms(parameters, seconds, preset, shader);
+    if (fx_effect_shader_reads(shader, "umbriel_region_area")) {
+      fillShapeUniforms(parameters, bodies);
+    }
+    if (fx_effect_shader_reads(shader, "umbriel_glass")) {
+      auto* lens = fx_parameters_add_uniform(&parameters, "umbriel_glass", FX_UNIFORM_VEC4, 3);
+      if (lens != nullptr && preset.glass) {
+        const auto& glass = *preset.glass;
+        lens->floats[0] = static_cast<float>(glass.refraction);
+        lens->floats[1] = static_cast<float>(glass.bezel);
+        lens->floats[2] = static_cast<float>(glass.dispersion);
+        lens->floats[3] = static_cast<float>(glass.highlight);
+        lens->floats[4] = static_cast<float>(glass.outline);
+        std::ranges::copy(glass.tint, &lens->floats[8]);
+      }
+    }
   }
 
   void EffectRegistry::fillTimeUniforms(
@@ -492,16 +643,28 @@ vec4 animation(vec2 uv) {
     }
   }
 
-  void bindAnimationEffect(wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction) {
+  void bindAnimationEffect(
+      wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction,
+      const std::string* effectOverride, bool builtinFade
+  ) {
     const double distance = value.target() - value.from();
     const auto progress = static_cast<float>(
         distance != 0.0 ? (value.current() - value.from()) / distance : evaluateCurve(value.curve(), value.progress())
     );
-    bind(node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F));
+    bind(
+        node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F), effectOverride,
+        builtinFade
+    );
   }
 
-  void bindAnimationEffect(wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction) {
-    bind(node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction);
+  void bindAnimationEffect(
+      wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
+      const std::string* effectOverride, bool builtinFade
+  ) {
+    bind(
+        node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction,
+        effectOverride, builtinFade
+    );
   }
 
 } // namespace umbriel

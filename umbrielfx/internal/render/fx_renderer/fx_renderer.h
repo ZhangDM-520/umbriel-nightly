@@ -36,6 +36,8 @@ struct fx_renderer_stats {
   uint64_t alloc_count;
   uint64_t live_scratch_bytes;
   uint64_t live_cache_bytes;
+  // Pixels filled by plain rects, the background clear included.
+  uint64_t rect_pixels;
 };
 
 void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);
@@ -244,6 +246,7 @@ struct fx_renderer {
 
   bool is_gles3;
   bool nvidia_sync_workaround;
+  enum fx_corner_shape corner_shape;
 
   const char* exts_str;
   struct {
@@ -306,6 +309,7 @@ struct fx_renderer {
     struct blur2_composite_shader blur2_composite_corners;
     struct blur2_composite_shader blur2_with_effects_composite;
     struct blur2_composite_shader blur2_with_effects_composite_corners;
+    struct shell_composite_shader shell_blur, shell_fill;
   } shaders;
 
   bool animation_shadow_attempted;

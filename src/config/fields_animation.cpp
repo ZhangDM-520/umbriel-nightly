@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -15,6 +14,42 @@
 #include <vector>
 
 namespace umbriel {
+
+  std::optional<AnimationCurve> parseAnimationCurve(
+      std::string_view str, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  ) {
+    std::string s = lowercase(str);
+
+    for (const auto& [name, curve] : beziers) {
+      if (lowercase(name) == s) {
+        return AnimationCurve{.easing = Easing::CustomBezier, .bezier = curve};
+      }
+    }
+    for (const auto& [name, spring] : springs) {
+      if (lowercase(name) == s) {
+        return AnimationCurve{.easing = Easing::Spring, .spring = spring};
+      }
+    }
+
+    return CurveRegistry::parse(str);
+  }
+
+  std::optional<AnimationCurve> parseCurve(
+      const toml::node& node, const std::string& path, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  ) {
+    const auto* value = node.as_string();
+    if (value == nullptr) {
+      warnAt(node.source(), "{} must be a string", path);
+      return std::nullopt;
+    }
+    if (auto curve = parseAnimationCurve(value->get(), beziers, springs)) {
+      return curve;
+    }
+    warnAt(node.source(), R"(invalid curve "{}" in {})", value->get(), path);
+    return std::nullopt;
+  }
 
   namespace {
 
@@ -67,42 +102,6 @@ namespace umbriel {
         return std::nullopt;
       }
       return SpringConfig{.damping = *damping, .stiffness = *stiffness};
-    }
-
-    std::optional<AnimationCurve> parseAnimationCurve(
-        std::string_view str, const std::map<std::string, BezierCurve>& beziers = {},
-        const std::map<std::string, SpringConfig>& springs = {}
-    ) {
-      std::string s = lowercase(str);
-
-      for (const auto& [name, curve] : beziers) {
-        if (lowercase(name) == s) {
-          return AnimationCurve{.easing = Easing::CustomBezier, .bezier = curve};
-        }
-      }
-      for (const auto& [name, spring] : springs) {
-        if (lowercase(name) == s) {
-          return AnimationCurve{.easing = Easing::Spring, .spring = spring};
-        }
-      }
-
-      return CurveRegistry::parse(str);
-    }
-
-    std::optional<AnimationCurve> parseCurve(
-        const toml::node& node, const std::string& path, const std::map<std::string, BezierCurve>& beziers,
-        const std::map<std::string, SpringConfig>& springs
-    ) {
-      const auto* value = node.as_string();
-      if (value == nullptr) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      if (auto curve = parseAnimationCurve(value->get(), beziers, springs)) {
-        return curve;
-      }
-      warnAt(node.source(), R"(invalid curve "{}" in {})", value->get(), path);
-      return std::nullopt;
     }
 
     // Every timeline under [animation], each fed by the shared duration and curve.
@@ -169,14 +168,6 @@ namespace umbriel {
       return timelineFields(std::move(fields));
     }
 
-    template <typename E> registry::Field<E> styleField(std::initializer_list<std::string_view> styles) {
-      registry::Choices<std::string> choices;
-      for (const std::string_view style : styles) {
-        choices.push_back({.name = style, .value = std::string(style)});
-      }
-      return registry::choice("style", &E::style, std::move(choices));
-    }
-
     const registry::Fields<Config::Animation>& animationFields() {
       using registry::boolean;
       using registry::real;
@@ -184,18 +175,34 @@ namespace umbriel {
       using A = Config::Animation;
       static const registry::Fields<A::WindowsIn> windowsIn = eventFields<A::WindowsIn>({
           real("scale", 0.1, 1.0, &A::WindowsIn::scale),
-          styleField<A::WindowsIn>({"popin", "zoom", "slide", "fade", "none"}),
+          registry::choice(
+              "style", &A::WindowsIn::style,
+              {{"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom},
+               {"slide", WindowAnimationStyle::Slide},
+               {"fade", WindowAnimationStyle::Fade},
+               {"none", WindowAnimationStyle::None}}
+          ),
       });
       static const registry::Fields<A::WindowsOut> windowsOut = eventFields<A::WindowsOut>({
           real("scale", 0.1, 1.0, &A::WindowsOut::scale),
-          styleField<A::WindowsOut>({"fade", "slide", "popin", "zoom"}),
+          registry::choice(
+              "style", &A::WindowsOut::style,
+              {{"fade", WindowAnimationStyle::Fade},
+               {"slide", WindowAnimationStyle::Slide},
+               {"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom}}
+          ),
       });
       static const registry::Fields<A::WindowsMove> windowsMove = eventFields<A::WindowsMove>({});
       static const registry::Fields<A::WindowsResize> windowsResize = timelineFields<A::WindowsResize>({
           registry::boolean("enabled", &A::WindowsResize::enabled),
+          registry::boolean("physics", &A::WindowsResize::physics),
       });
-      static const registry::Fields<A::Workspaces> workspaces =
-          eventFields<A::Workspaces>({styleField<A::Workspaces>({"slide", "reveal"})});
+      static const registry::Fields<A::Workspaces> workspaces = eventFields<A::Workspaces>({registry::choice(
+          "style", &A::Workspaces::style,
+          {{"slide", WorkspaceAnimationStyle::Slide}, {"reveal", WorkspaceAnimationStyle::Reveal}}
+      )});
       static const registry::Fields<A::Overview> overview = [] {
         auto fields = eventFields<A::Overview>({});
         fields.push_back(curveField("workspace_curve", &A::Overview::workspaceCurve));
@@ -208,6 +215,7 @@ namespace umbriel {
       static const registry::Fields<A::Scratchpad> scratchpad = eventFields<A::Scratchpad>({
           real("dim", 0.0, 1.0, &A::Scratchpad::dim),
           boolean("blur", &A::Scratchpad::blur),
+          real("blur_strength", 0.0, 1.0, &A::Scratchpad::blurStrength),
       });
       static const registry::Fields<A::Dialogs> dialogs = timelineFields<A::Dialogs>({
           boolean("enabled", &A::Dialogs::enabled),
