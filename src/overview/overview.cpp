@@ -408,8 +408,14 @@ namespace umbriel {
     const int contentH = std::max(1, static_cast<int>(std::lround(world.height * z)));
     CardPose pose;
     pose.zoom = z;
-    pose.opacity = &card == m_dragCard ? static_cast<float>(config().appearance.dragOpacity) : 1.0F;
-    pose.shadowAlpha = desktopChromeAlpha();
+    const bool inactiveWorkspace =
+        &card != m_dragCard && card.view->workspace() != nullptr && !card.view->workspace()->active();
+    // Cards are unclipped along the workspace axis, so an inactive workspace's overhanging floating card can remain
+    // inside the output viewport at zoom 1.0; fade inactive rows with overview progress
+    // (overview/floating_overhang_fade).
+    const float inactiveFade = inactiveWorkspace ? static_cast<float>(std::clamp(m_progress, 0.0, 1.0)) : 1.0F;
+    pose.opacity = &card == m_dragCard ? static_cast<float>(config().appearance.dragOpacity) : inactiveFade;
+    pose.shadowAlpha = inactiveWorkspace ? 0.0F : desktopChromeAlpha();
     const wlr_fbox fractionalWorld = card.view->fractionalPresentedBox();
     wlr_fbox presented{};
     if (&card == m_dragCard) {
@@ -504,13 +510,14 @@ namespace umbriel {
     const bool decorated = !view->currentFullscreen() && !view->maximizedToEdges();
     const int scaledRadius = static_cast<int>(std::lround(view->decorationCornerRadius() * z));
     const int outerRadius = decorated ? scaledRadius : 0;
+    const auto scaledWidthF = [z](int width) { return width > 0 ? static_cast<float>(width * z) : 0.0F; };
     const auto scaledWidth = [z](int width) {
       return width > 0 ? std::max(1, static_cast<int>(std::lround(width * z))) : 0;
     };
-    const int innerWidth = scaledWidth(borderWidth);
-    const int outerWidth = scaledWidth(outerBorderWidth);
-    const int surfaceRadius = nestedRadius(outerRadius, innerWidth + outerWidth);
-    const bool borderVisible = decorated && innerWidth + outerWidth > 0;
+    const float innerWidth = scaledWidthF(borderWidth);
+    const float outerWidth = scaledWidthF(outerBorderWidth);
+    const int surfaceRadius = nestedRadius(outerRadius, static_cast<int>(std::lround(innerWidth + outerWidth)));
+    const bool borderVisible = decorated && innerWidth + outerWidth > 0.0F;
     wlr_scene_node_set_enabled(&card.border->node, borderVisible);
     int opaqueBorderWidth = 0;
     if (borderVisible) {
@@ -524,8 +531,9 @@ namespace umbriel {
       const std::array<float, 4> outerColor = tint(view->borderColors().outer, presentedOpacity);
       wlr_scene_border_set_colors(card.border, innerColor.data(), outerColor.data());
       constexpr float kOverlapAlpha = 0.85F;
-      if (innerWidth == 0 || innerColor[3] >= kOverlapAlpha) {
-        opaqueBorderWidth = innerWidth + (outerColor[3] >= kOverlapAlpha ? outerWidth : 0);
+      if (innerWidth == 0.0F || innerColor[3] >= kOverlapAlpha) {
+        const float opaqueThickness = innerWidth + (outerColor[3] >= kOverlapAlpha ? outerWidth : 0.0F);
+        opaqueBorderWidth = static_cast<int>(std::lround(opaqueThickness));
       }
     }
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
@@ -604,7 +612,10 @@ namespace umbriel {
           contentH + wrapped.top + wrapped.bottom,
       };
       wlr_scene_buffer_set_corner_radii(buffer, borderCorners(cardSurfaceRadius, cardFrame));
-      wlr_scene_buffer_set_corner_box(buffer, cardSurfaceRadius > 0 ? &cornerBox : nullptr);
+      wlr_scene_buffer_set_corner_box(
+          buffer,
+          (cardSurfaceRadius > 0 || (card.border != nullptr && card.border->node.enabled)) ? &cornerBox : nullptr
+      );
     };
     const double fx = static_cast<double>(contentW) / geometry.width;
     const double fy = static_cast<double>(contentH) / geometry.height;
@@ -682,7 +693,7 @@ namespace umbriel {
       const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
           ? m_server->backgroundEffect()->region(surface)
           : nullptr;
-      card.blur.setAlpha(1.0F);
+      card.blur.setAlpha(cardOpacity);
       auto blurOptions = view->blurOptions();
       blurOptions.frameTop = blurOptions.frameTop > 0 ? titleBarHeight : 0;
       const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(cardSurfaceRadius) : contentCorners;
@@ -1708,6 +1719,7 @@ namespace umbriel {
       wlr_scene_node_destroy(&card->root()->node);
       return nullptr;
     }
+    wlr_scene_border_set_continuous_sampling(card->border, true);
     Card* raw = card.get();
     state.cards.push_back(std::move(card));
     m_shortcutsDirty = true;
@@ -1722,7 +1734,9 @@ namespace umbriel {
   }
 
   void Overview::restackCards(OutputState& state) {
-    // Cards stack the way the real windows do, row by row, in both the scene and the hit-testing order.
+    // Cards stack by (row, isFloatingOrFullscreen, isFocusedTile, stackingRank)
+    // in both the scene and the hit-testing order so focused tiled cards keep
+    // their borders intact over adjacent tiles.
     const WorkspaceGroup* group = state.output->workspaceGroup();
     if (group == nullptr) {
       return;
@@ -1733,8 +1747,22 @@ namespace umbriel {
         std::ranges::copy(workspace->stackingOrder(), std::back_inserter(order));
       }
     }
-    const auto rank = [&order](const std::unique_ptr<Card>& card) {
-      return std::ranges::find(order, card->view) - order.begin();
+    const View* liveTarget = liveTargetView();
+    const auto rank = [&order, this, liveTarget](const std::unique_ptr<Card>& card) {
+      const auto it = std::ranges::find(order, card->view);
+      const ptrdiff_t stackingRank = it - order.begin();
+      const Workspace* workspace = card->view != nullptr ? card->view->workspace() : nullptr;
+      const size_t row = workspace != nullptr ? workspace->index() : std::numeric_limits<size_t>::max();
+      const bool isFloatingOrFullscreen =
+          card->view != nullptr && (!card->view->tiled() || card->view->currentFullscreen());
+      const bool isFocusedTile = !isFloatingOrFullscreen
+          && card->view != nullptr
+          && (cardIsFocused(*card, liveTarget)
+              || (!m_spread
+                  && card.get() != m_dragCard
+                  && workspace != nullptr
+                  && workspace->focusedView() == card->view));
+      return std::tuple{row, isFloatingOrFullscreen, isFocusedTile, stackingRank};
     };
     if (std::ranges::is_sorted(state.cards, {}, rank)) {
       return;
@@ -2286,13 +2314,15 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // Created bottom to top, each on top of the last, so the cards start in the windows' stacking order.
+      // Created bottom to top in window stacking order; restackCards then sorts
+      // by (row, isFloatingOrFullscreen, isFocusedTile, stackingRank).
       for (View* view : workspace->stackingOrder()) {
         if (view != nullptr && view->mapped() && (!view->pinned() || m_spread)) {
           createCard(state, view, row);
         }
       }
     }
+    restackCards(state);
   }
 
   void Overview::buildState() {
@@ -2570,6 +2600,7 @@ namespace umbriel {
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
     for (const auto& state : m_outputs) {
+      state->rowSwitchedDuringClose = false;
       const WorkspaceGroup* group = state->output->workspaceGroup();
       if (group != nullptr && group->active() != nullptr) {
         animateRow(*state, static_cast<double>(group->active()->index()));
@@ -2751,14 +2782,15 @@ namespace umbriel {
     const bool warpCursor = m_pendingCursorWarp;
     m_pendingFocus = nullptr;
     m_pendingCursorWarp = false;
-    // The real trees stay hidden until teardown, so a workspace switch during the close runs as the row scroll. The
-    // close still ends with the zoom, so binds keep their timing; a row still travelling hands its offset and velocity
-    // to the real slide. beginClose retargets each row to the active workspace, so a row resting there is not carried.
+    // The real trees stay hidden until teardown, so a workspace switch triggered during the close runs as the row
+    // scroll and hands its remaining offset and velocity to the real slide when the zoom lands. A close that started
+    // both animations together (clicking another workspace) already faded the outgoing row out and must not resurrect
+    // its real tree for a spring tail (overview/floating_overhang_fade).
     std::vector<std::tuple<WorkspaceGroup*, double, double>> carried;
     for (const auto& state : m_outputs) {
       const AnimatedValue& row = state->rowScroll;
       WorkspaceGroup* group = state->output->workspaceGroup();
-      if (group != nullptr && row.animating() && row.from() != row.target()) {
+      if (state->rowSwitchedDuringClose && group != nullptr && row.animating() && row.from() != row.target()) {
         carried.emplace_back(group, std::clamp(row.current() - row.target(), -1.0, 1.0), row.velocity());
       }
     }
@@ -3125,9 +3157,15 @@ namespace umbriel {
           m_server->focus().focusView(replacement, FocusReason::Startup);
         } else {
           workspace->setFocusedView(replacement);
+          if (state != nullptr) {
+            restackCards(*state);
+          }
         }
       } else {
         workspace->setFocusedView(nullptr);
+        if (state != nullptr) {
+          restackCards(*state);
+        }
       }
     }
     if (state != nullptr) {
@@ -3243,6 +3281,7 @@ namespace umbriel {
     }
     if (m_closing) {
       m_pendingFocus = nullptr;
+      target->rowSwitchedDuringClose = true;
     }
     animateRow(*target, row);
     assignShortcuts();
@@ -3965,6 +4004,9 @@ namespace umbriel {
       m_server->focus().focusView(target, FocusReason::Gesture);
     } else {
       workspace->setFocusedView(target);
+      if (OutputState* state = stateForWorkspace(workspace)) {
+        restackCards(*state);
+      }
     }
     const int column = scrolling->columnOf(target);
     if (column >= 0) {
@@ -4302,6 +4344,9 @@ namespace umbriel {
         m_server->focus().focusView(target, FocusReason::Gesture);
       } else {
         workspace->setFocusedView(target);
+        if (OutputState* state = stateForWorkspace(workspace)) {
+          restackCards(*state);
+        }
       }
     }
     // The pan chose the column, so the centering policy says where it rests. A pan back on the focused column has no

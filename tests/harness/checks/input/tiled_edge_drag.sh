@@ -117,6 +117,7 @@ for modal in true false; do
     exit 1
   fi
 done
+
 "$UMBRIEL" msg scratchpad-toggle tiles > /dev/null
 
 # A non-modal floating pad away from the gap must not block resizing the ordinary workspace.
@@ -144,4 +145,27 @@ if [[ $(width) -ne $fullscreen_before ]]; then
   echo "a gap drag on a fullscreen window's backdrop resized border-a: $fullscreen_before to $(width)"
   exit 1
 fi
+# Reopen the tiled pad after the fullscreen control case.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" msg scratchpad-toggle tiles > /dev/null
+"$UMBRIEL" settle > /dev/null
+# Removing the pad while its divider is held must cancel the grab before destroying the layout.
+read -r edge_x edge_y < <(window_by_title border-tile-b | jq -r '"\(.x - 3) \(.y + (.h / 2 | floor))"')
+pad_before=$(width border-tile-a)
+pointer_hold 1280 720 move "$edge_x" "$edge_y" press "$BTN_LEFT" move $((edge_x - 60)) "$edge_y" \
+  -- move $((edge_x - 90)) "$edge_y" release "$BTN_LEFT"
+"$UMBRIEL" settle > /dev/null
+if [[ $(width border-tile-a) -ge $pad_before ]]; then
+  echo "the held divider did not resize the scratchpad"
+  exit 1
+fi
+sed -zi 's/\[\[scratchpad\]\]\nname = "tiles"\nmodal = false\nlayout.mode = "dwindle"\n//' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+pointer_release
+"$UMBRIEL" settle > /dev/null
+if [[ $(window_by_title border-tile-a | jq -r .scratchpad) != "" ]]; then
+  echo "the resized window was still in the removed scratchpad"
+  exit 1
+fi
+
 echo "gap drags resized ordinary and scratchpad tiles; covered gaps did not resize"

@@ -116,7 +116,8 @@ namespace umbriel {
     // schedule it through Server::scheduleSuspensionSync.
     void syncSuspendedState();
     void setFullscreenState(bool fullscreen);
-    void setMaximizedState(bool maximized);
+    // `present` as in applyDynamicRules.
+    void setMaximizedState(bool maximized, bool present = true);
     void requestClose();
     [[nodiscard]] std::expected<void, std::string> killClient();
     // The client's window geometry in surface-local coordinates.
@@ -395,11 +396,15 @@ namespace umbriel {
     // Per-frame presentation of a layout-assigned tiled slot. Remembers the unscaled logical box underneath an
     // opening popin or zoom.
     void presentTiledBox(const wlr_box& box);
-    void presentTiledBox(const wlr_fbox& box);
+    void presentTiledBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Present `box` carrying whatever opening inset is running: position the node, adopt the presented size, refresh
     // the derived chrome. Width and height are clamped to at least 1.
     void presentBox(const wlr_box& box);
-    void presentBox(const wlr_fbox& box);
+    void presentBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Keep a fresh tiled opener invisible from map until the admitting arrange places it. Resuming starts a fresh
     // windows_in at that slot.
     void deferTiledOpening();
@@ -622,7 +627,9 @@ namespace umbriel {
     bool canUseRegionGeometry() const;
 
     // Move the frame, and a lent shadow with it.
-    void setScenePosition(double x, double y);
+    void setScenePosition(
+        double x, double y, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     void syncFractionalPresentation();
     // Shared by both constructors once the role pointer is set.
     void initCommon();
@@ -799,6 +806,8 @@ namespace umbriel {
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
     // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
+    // Content-only variant honoring content_opacity when set, otherwise falling back to opacity.
+    float effectiveContentOpacity() const;
     float xwaylandOpacity() const;
     float surfaceOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
@@ -811,7 +820,7 @@ namespace umbriel {
     // the one a scratchpad restore set for the fade it is running.
     AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
-    void applyOpacityTarget(double target);
+    void applyOpacityTarget(double target, double contentTarget);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
@@ -880,7 +889,9 @@ namespace umbriel {
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
     // chrome derived from it.
     void placePresentedBox(const wlr_box& box);
-    void placePresentedBox(const wlr_fbox& box);
+    void placePresentedBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Last fractional tiled box before the opening inset. A retarget starts here
     // while windows_in can retain its independent lifecycle effect.
     std::optional<wlr_fbox> tiledMotionPresentationBox() const;
@@ -1016,8 +1027,10 @@ namespace umbriel {
     void attach(View* parent);
     // Leave the parent and become an ordinary float where the dialog showed.
     void detach();
+    enum class UnlinkCoords : std::uint8_t { WorkspaceLocal, Presented };
+
     // Remove this view from its parent's attachments, keeping the frame where it shows, and return the old parent.
-    View* unlinkAttachment();
+    View* unlinkAttachment(UnlinkCoords coords = UnlinkCoords::WorkspaceLocal);
     // This view is going away: hand its attachments to its own parent, or let them go as floats.
     void releaseAttachments();
     // Centre dialogs and preserve client offsets for tools.
@@ -1065,8 +1078,10 @@ namespace umbriel {
     void applyWindowRules();
     void applyOpeningColumnExtent(const ResolvedWindowRule& rule);
     bool attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin);
-    // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass.
-    void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr);
+    // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass. `present`
+    // redraws the window at its layout slot; a caller about to arrange passes false, so that the motion starts from the
+    // box on screen.
+    void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr, bool present = true);
     void updateBorderColor(bool focusChanged);
     void applyBorderColors();
     void refreshStartupRuleEffects();
@@ -1096,8 +1111,9 @@ namespace umbriel {
     void registerOpeningAloneColumn();
     // Re-applies dynamic effects after a float, pin, scratchpad, or alone transition, because those states select
     // rules. A transition that also moved focus has already refreshed them, so this is a no-op there. Also keeps the
-    // minimized state and the client's minimize capability in line with the new state.
-    void refreshStateRuleEffects();
+    // minimized state and the client's minimize capability in line with the new state. `present` as in
+    // applyDynamicRules.
+    void refreshStateRuleEffects(bool present = true);
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
     // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
@@ -1269,6 +1285,7 @@ namespace umbriel {
     PositionPixelAlignment m_positionAlignmentY;
     double m_fractionalX = 0;
     double m_fractionalY = 0;
+    bool m_rigidPresentation = false;
     DragPhysics m_dragPhysics;
     double m_dragPhysicsMsec = 0; // animation clock at the sheet's last tick
     // The resting re-home requested while the released sheet was still
@@ -1335,6 +1352,7 @@ namespace umbriel {
     bool m_launchFloating = false;
     std::optional<std::string> m_launchToken;
     std::string m_inheritedActivationToken;
+    uint64_t m_startupSuccessorId = 0;
     std::string m_launchWorkspaceId;
     wl_event_source* m_launchPlacementTimer = nullptr;
     // The raw pre-map set_parent request. wlroots discards an unmapped target,
@@ -1444,6 +1462,7 @@ namespace umbriel {
     bool m_initialTitleRulesSettled = false;
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
+    AnimatedValue m_contentRuleOpacity{1.0};
     std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;

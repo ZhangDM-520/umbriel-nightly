@@ -643,7 +643,8 @@ namespace umbriel {
     std::optional<bool> allowTearing;
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
-    std::optional<double> opacity; // 0.0-1.0
+    std::optional<double> opacity;        // 0.0-1.0
+    std::optional<double> contentOpacity; // 0.0-1.0; overrides opacity for client surface only
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
     std::optional<bool> blurClientRequests;
@@ -785,6 +786,7 @@ namespace umbriel {
           && hdr == other.hdr
           && dimBehind == other.dimBehind
           && opacity == other.opacity
+          && contentOpacity == other.contentOpacity
           && blur == other.blur
           && blurPopups == other.blurPopups
           && blurClientRequests == other.blurClientRequests
@@ -897,6 +899,7 @@ namespace umbriel {
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
     std::optional<double> opacity;
+    std::optional<double> contentOpacity;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
     std::optional<bool> blurClientRequests;
@@ -1462,6 +1465,20 @@ namespace umbriel {
       std::array<HotCorner, 4> corners;
       bool operator==(const HotCorners&) const = default;
     } hotCorners;
+
+    struct HotEdge {
+      bool enabled = false;
+      int resistancePx = 300;
+      std::optional<Keybind> action;
+      bool overview = false;
+      bool operator==(const HotEdge&) const = default;
+    };
+
+    struct HotEdges {
+      // Edges are ordered left, right, top, bottom, matching OutputDirection.
+      std::array<HotEdge, 4> edges;
+      bool operator==(const HotEdges&) const = default;
+    } hotEdges;
 
     struct Layout {
       LayoutMode mode = LayoutMode::Scrolling;

@@ -167,6 +167,7 @@ namespace umbriel {
   class Ipc;
   class CaptureScaleProtocol;
   class OutputRegionCaptureProtocol;
+  class PointerWarpProtocol;
   class ToplevelIconProtocol;
 
   struct CloseSnapshotOverrides {
@@ -345,7 +346,7 @@ namespace umbriel {
     // Registers a view created for a new toplevel of either shell role.
     View& adoptView(std::unique_ptr<View> view);
 
-    // Runs a parsed action, whether a keybind, hot corner, overview shortcut, or IPC request triggered it.
+    // Runs a parsed action, whether a keybind, hot corner, hot edge, overview shortcut, or IPC request triggered it.
     bool executeAction(const Keybind& bind, std::string* error = nullptr, bool* cooldownBlocked = nullptr);
     bool cooldownAllows(const Keybind& bind);
     // Re-evaluates alone rules on every workspace whose arrange is still pending.
@@ -656,6 +657,7 @@ namespace umbriel {
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
     std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
+    std::unique_ptr<PointerWarpProtocol> m_pointerWarpProtocol;
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;

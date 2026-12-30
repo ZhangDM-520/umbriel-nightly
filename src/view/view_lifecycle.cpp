@@ -427,7 +427,7 @@ namespace umbriel {
             : currentOutput();
         assignedScratchpad = scratchpad->assignAutomatic(
             this, *rule.defaultScratchpad, restoreOutput,
-            ScratchpadManager::AutomaticAdmission{
+            ScratchpadManager::AdmissionOptions{
                 .restoreOutput = restoreOutput,
                 .restoreWorkspace = restoreWorkspace,
                 .focusOrigin = restoreOutput,
@@ -457,7 +457,7 @@ namespace umbriel {
             : currentOutput();
         assignedLaunchScratchpad = scratchpad->assignAutomatic(
             this, m_launchScratchpad, restoreOutput,
-            ScratchpadManager::AutomaticAdmission{
+            ScratchpadManager::AdmissionOptions{
                 .restoreOutput = restoreOutput,
                 .restoreWorkspace = restoreWorkspace,
                 .focusOrigin = restoreOutput,
@@ -514,8 +514,9 @@ namespace umbriel {
 
     // Apply rule opacity: flush to scene buffers immediately so views on
     // inactive workspaces get the correct opacity when they become visible.
-    if (rule.opacity) {
-      m_ruleOpacity.snap(*rule.opacity);
+    if (rule.opacity || rule.contentOpacity) {
+      m_ruleOpacity.snap(rule.opacity.value_or(1.0));
+      m_contentRuleOpacity.snap(rule.contentOpacity.value_or(rule.opacity.value_or(1.0)));
       setFadeAlpha(m_fadeAlpha);
     }
 
@@ -532,6 +533,7 @@ namespace umbriel {
                     != m_server->scratchpadManager()->nameFor(this)
                                      : m_workspace != preferredWorkspace);
     if (m_launchPlacementPending) {
+      m_server->activation().noteLaunchViewMap(*this, assignedLaunchScratchpad);
       clearLaunchPlacement(!launchPlacementUsed, !launchPlacementUsed);
     }
 
@@ -702,6 +704,9 @@ namespace umbriel {
   }
 
   void View::handleUnmap(bool animateClose) {
+    if (!m_server->stopping()) {
+      m_server->activation().noteLaunchViewUnmap(*this);
+    }
     // Resolve the pad before the attachment links below are released: an attached dialog reaches its pad through its
     // placement root, and `unlinkAttachment()` drops that link.
     Workspace* snapshotWorkspace = m_workspace;
@@ -718,7 +723,7 @@ namespace umbriel {
     if (attached()) {
       const bool heldInput = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
       View* root = placementRoot();
-      unlinkAttachment();
+      unlinkAttachment(UnlinkCoords::Presented);
       if (heldInput) {
         m_server->focus().focusView(root, FocusReason::Directional);
       }
@@ -740,6 +745,12 @@ namespace umbriel {
         pointerView = nullptr;
       }
     }
+    const wlr_fbox presented = fractionalPresentedBox();
+    const bool pointerInView = cursor != nullptr
+        && cursor->wlr()->x >= presented.x
+        && cursor->wlr()->y >= presented.y
+        && cursor->wlr()->x < presented.x + presented.width
+        && cursor->wlr()->y < presented.y + presented.height;
     const bool focusRevealedTile = closingWorkspace != nullptr
         && closingWorkspace->focusedView() == this
         && closingWorkspace->active()
@@ -755,7 +766,7 @@ namespace umbriel {
         && seat->pointer_state.button_count == 0
         && View::fromSurface(seat->keyboard_state.focused_surface) == this
         && pointerView == this
-        && wlr_box_contains_point(&m_presentedBox, cursor->wlr()->x, cursor->wlr()->y);
+        && pointerInView;
     const double closePointerX = cursor != nullptr ? cursor->wlr()->x : 0.0;
     const double closePointerY = cursor != nullptr ? cursor->wlr()->y : 0.0;
     // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
@@ -962,6 +973,7 @@ namespace umbriel {
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
+    m_contentRuleOpacity.snap(1.0);
     m_opacityOverride.reset();
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
@@ -1386,6 +1398,9 @@ namespace umbriel {
   }
 
   void View::roleDestroyed() {
+    if (!m_server->stopping()) {
+      m_server->activation().noteLaunchViewDestroy(*this);
+    }
     cancelFadeAnimation();
     cancelPositionAnimation();
     leaveForeignOutput();

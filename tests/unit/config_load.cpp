@@ -1147,6 +1147,8 @@ UMBRIEL_TEST(invalidReleaseTablesDoNotInstallEitherPhase) {
            R"("Mod" = { release = "spawn launcher" })",
            R"("Mod" = { action = "spawn launcher", release = "spawn launcher" })",
            R"("Mod+MouseMiddle" = { action = "layout-scroll-drag", release = "layout-scroll-drag" })",
+           R"("Alt+MouseLeft" = { release = "window-move-drag" })",
+           R"("Alt+MouseRight" = { release = "window-resize-drag" })",
        }) {
     file.write("[keybinds]\n" + std::string(entry) + "\n");
     CHECK(store.reload().success);
@@ -1379,6 +1381,50 @@ UMBRIEL_TEST(hotCornersLoadActionsAndValidate) {
   CHECK(!store.config().hotCorners.corners[1].action.has_value());
   CHECK(containsDiagnostic(store, "invalid hot_corners.top_right.action \"not-an-action\""));
   CHECK(containsDiagnostic(store, "hot_corners.top_right.delay_ms = -1"));
+}
+
+UMBRIEL_TEST(hotEdgesLoadActionsAndValidate) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("");
+  CHECK(store.reload().success);
+  for (const auto& edge : store.config().hotEdges.edges) {
+    CHECK(!edge.enabled);
+    CHECK_EQ(edge.resistancePx, 300);
+    CHECK(!edge.action.has_value());
+    CHECK(!edge.overview);
+  }
+
+  file.write(
+      "[hot_edges.left]\nenabled = true\nresistance_px = 450\naction = \"window-focus-left\"\n"
+      "[hot_edges.bottom]\nenabled = true\nresistance_px = 65535\naction = \"overview-open\"\noverview = true\n"
+  );
+  CHECK(store.reload().success);
+  const auto& edges = store.config().hotEdges.edges;
+  CHECK(edges[0].enabled);
+  CHECK_EQ(edges[0].resistancePx, 450);
+  CHECK(edges[0].action && edges[0].action->action == umbriel::KeybindAction::WindowFocusLeft);
+  CHECK(!edges[0].overview);
+  CHECK(!edges[1].enabled);
+  CHECK(!edges[2].enabled);
+  CHECK(edges[3].enabled);
+  CHECK_EQ(edges[3].resistancePx, 65535);
+  CHECK(edges[3].action && edges[3].action->action == umbriel::KeybindAction::OverviewOpen);
+  CHECK(edges[3].overview);
+
+  file.write(
+      "[hot_edges.right]\nenabled = true\nresistance_px = 0\naction = \"not-an-action\"\n"
+      "[hot_edges.top]\nresistance_px = 65536\n"
+  );
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().hotEdges.edges[1].resistancePx, 1);
+  CHECK(!store.config().hotEdges.edges[1].action.has_value());
+  CHECK_EQ(store.config().hotEdges.edges[2].resistancePx, 65535);
+  CHECK(containsDiagnostic(store, "invalid hot_edges.right.action \"not-an-action\""));
+  CHECK(containsDiagnostic(store, "hot_edges.right.resistance_px = 0"));
+  CHECK(containsDiagnostic(store, "hot_edges.top.resistance_px = 65536"));
 }
 
 UMBRIEL_TEST(implicitScratchpadHotCornersAcceptOnlyTheDefaultTarget) {
@@ -7102,6 +7148,32 @@ backdrop_effect = "lenses"
   CHECK(changed.success && changed.effects.effects && changed.effects.layerEffects);
   CHECK(containsDiagnostic(store, "outline"));
   CHECK(store.config().effects.presets.at(0).glass->outline == 1.0);
+}
+
+UMBRIEL_TEST(windowRuleContentOpacityParsesWithUnitBounds) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+
+  file.write("[[window_rule]]\nmatch.app_id = \"^term$\"\ncontent_opacity = 0.75\n");
+  store.load(file.path().c_str());
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK(!store.config().windowRules[0].opacity.has_value());
+  CHECK(store.config().windowRules[0].contentOpacity == 0.75);
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.content_opacity"));
+
+  file.write("[[window_rule]]\ncontent_opacity = 0.0\n[[window_rule]]\ncontent_opacity = 1.0\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{2});
+  CHECK(store.config().windowRules[0].contentOpacity == 0.0);
+  CHECK(store.config().windowRules[1].contentOpacity == 1.0);
+
+  file.write("[[window_rule]]\ncontent_opacity = -0.1\n[[window_rule]]\ncontent_opacity = 1.1\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{2});
+  CHECK(store.config().windowRules[0].contentOpacity == 0.0);
+  CHECK(store.config().windowRules[1].contentOpacity == 1.0);
+  CHECK(containsDiagnostic(store, "content_opacity = -0.1 out of range, clamped to 0"));
+  CHECK(containsDiagnostic(store, "content_opacity = 1.1 out of range, clamped to 1"));
 }
 
 UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {

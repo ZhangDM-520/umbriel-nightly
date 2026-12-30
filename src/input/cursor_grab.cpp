@@ -11,6 +11,7 @@
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
 #include "scene/node.h"
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "server/server.h"
 #include "view/size_hints.h"
@@ -22,6 +23,7 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -159,7 +161,11 @@ namespace umbriel {
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
         scratchpad != nullptr && !tiled && !blocked && scratchpad->contains(view)) {
+      const bool wasMaximized = view->maximizedToEdges() || view->floatingMaximized();
       view->restoreMaximizedForMove();
+      if (wasMaximized) {
+        view->setPosition(view->layoutTargetX(), view->layoutTargetY());
+      }
     }
 
     if (!tiled && (view->region() || view->floatingMaximized())) {
@@ -170,10 +176,11 @@ namespace umbriel {
     // A pinned window is floating, but it remembers whether it was tiled when
     // it got pinned, and that is where unpinning it puts it back.
     const bool tiledUnderneath = tiled || (pinned && view->restoresTiledOnUnpin());
+    const wlr_fbox presented = view->fractionalPresentedBox();
     MoveGrab grab{
         .view = view,
-        .offsetX = m_cursor->x - view->layoutX(),
-        .offsetY = m_cursor->y - view->layoutY(),
+        .offsetX = m_cursor->x - presented.x,
+        .offsetY = m_cursor->y - presented.y,
         .target = tiled ? DragTarget::Tiled : (pinned ? DragTarget::Pinned : DragTarget::Floating),
         .stackingLayout = !tiled
             && !pinned
@@ -315,10 +322,10 @@ namespace umbriel {
       view->setMaximizedToEdges(false, false);
     }
 
-    const wlr_box& presented = view->presentedBox();
-    const wlr_box geometry{view->layoutX(), view->layoutY(), presented.width, presented.height};
-    const double borderX = geometry.x + ((edges & WLR_EDGE_RIGHT) != 0 ? geometry.width : 0);
-    const double borderY = geometry.y + ((edges & WLR_EDGE_BOTTOM) != 0 ? geometry.height : 0);
+    const wlr_fbox presented = view->fractionalPresentedBox();
+    const wlr_box geometry = roundedBox(presented);
+    const double borderX = presented.x + ((edges & WLR_EDGE_RIGHT) != 0 ? presented.width : 0.0);
+    const double borderY = presented.y + ((edges & WLR_EDGE_BOTTOM) != 0 ? presented.height : 0.0);
     m_grab = FloatingResizeGrab{
         .view = view,
         .offsetX = m_cursor->x - borderX,
@@ -457,9 +464,10 @@ namespace umbriel {
       restoredForMove = true;
       View* view = grab.view;
       const int width = view->floatingSize()[0];
-      const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
+      const double fraction =
+          width > 0 ? std::clamp((grab.startX - view->fractionalPresentedBox().x) / width, 0.0, 1.0) : 0.5;
       view->restoreMaximizedForMove();
-      view->clearRegion(false);
+      view->clearRegion(true);
       grab.preDragX = view->layoutTargetX();
       grab.preDragY = view->layoutTargetY();
       const auto restored = view->floatingSize();
@@ -738,6 +746,37 @@ namespace umbriel {
     Output* destination =
         m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
     Workspace* workspace = dropWorkspace(*m_server, *view, destination);
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
+        scratchpad != nullptr && destination != nullptr) {
+      const bool fromHiddenPad = scratchpad->memberOfHiddenPad(view);
+      // A modal pad showing on the drop output adopts the window instead of the workspace underneath it (non-modal
+      // pads do not adopt drops). A member of a hidden pad has already left its pad with the pointer, so the visible
+      // pad adopts it; a member of a pad that is still showing roams with it instead. A lifted tab group or pin
+      // gesture keeps the workspace drop. Pinned by tests/harness/checks/scratchpad/drag_into_pad.sh.
+      if ((!scratchpad->contains(view) || fromHiddenPad)
+          && grab->tabGroup.tabs.empty()
+          && grab->target != DragTarget::Pinned
+          && scratchpad->dropInto(view, destination, grab->sourceWorkspace, dropX, dropY)) {
+        resetMode();
+        m_server->focus().focusView(view, FocusReason::DragDrop);
+        return;
+      }
+      // A member released while its pad is hidden leaves the pad with the pointer so it lands where released rather
+      // than vanishing with the pad. A visible pad follows the window instead.
+      if (fromHiddenPad) {
+        scratchpad->dropOut(view, destination);
+        for (View* tab : grab->tabGroup.tabs) {
+          if (tab != view && scratchpad->memberOfHiddenPad(tab)) {
+            scratchpad->dropOut(tab, destination);
+          }
+        }
+        // The window left its pad, so the drop now belongs to the workspace under the pointer: the grab still aims at
+        // the closed pad's layout. Set the workspace before refinement so a no-target area (e.g. a panel) still lands.
+        workspace = dropWorkspace(*m_server, *view, destination);
+        grab->drop = DropTarget{.workspace = workspace};
+        updateDropTarget();
+      }
+    }
     if (grab->target == DragTarget::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     } else {
@@ -1000,7 +1039,7 @@ namespace umbriel {
         || maximizedTile(view)) {
       return 0;
     }
-    const wlr_box presented = workspace->presentedTiledBox(view);
+    const wlr_box presented = roundedBox(view->fractionalPresentedBox());
     const wlr_box visible = workspace->usableArea();
     wlr_box reachable{};
     if (!wlr_box_intersection(&reachable, &presented, &visible)) {
@@ -1047,7 +1086,7 @@ namespace umbriel {
       std::vector<wlr_box> boxes;
       boxes.reserve(tiles.size());
       for (const View* view : tiles) {
-        boxes.push_back(layout.tileBox(view));
+        boxes.push_back(workspace->scrolledTileBox(view));
       }
       const int spacing = workspace->layoutConfig().totalGap;
       auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
@@ -1148,10 +1187,41 @@ namespace umbriel {
       return WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM;
     }
     const wlr_box& geo = view->geometryBox();
-    const int x = view->layoutX() + geo.x;
-    const int y = view->layoutY() + geo.y;
+    const wlr_fbox presented = view->fractionalPresentedBox();
+    const int x = static_cast<int>(std::lround(presented.x)) + geo.x;
+    const int y = static_cast<int>(std::lround(presented.y)) + geo.y;
     const wlr_box box{.x = x, .y = y, .width = geo.width, .height = geo.height};
     return resizeEdgesForPoint(box, m_cursor->x, m_cursor->y);
+  }
+
+  std::optional<Cursor::WindowDrag> Cursor::windowDragFor(uint32_t button) const {
+    const uint32_t modifiers = m_server->keyboardModifiers() & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
+    // Mouse binds need a modifier, so plain motion skips the search.
+    if (modifiers == 0) {
+      return std::nullopt;
+    }
+    if (const Keybind* bind = m_server->matchMouseBind(button, modifiers)) {
+      if (bind->action == KeybindAction::WindowMoveDrag) {
+        return WindowDrag::Move;
+      }
+      if (bind->action == KeybindAction::WindowResizeDrag) {
+        return WindowDrag::Resize;
+      }
+    }
+    if ((modifiers & m_server->modKey()) == 0) {
+      return std::nullopt;
+    }
+    if (button == BTN_LEFT) {
+      return WindowDrag::Move;
+    }
+    return button == BTN_RIGHT ? std::optional{WindowDrag::Resize} : std::nullopt;
+  }
+
+  bool Cursor::resizeDragReady() const {
+    constexpr std::array kBindableButtons{BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA};
+    return std::ranges::any_of(kBindableButtons, [this](uint32_t button) {
+      return windowDragFor(button) == WindowDrag::Resize;
+    });
   }
 
   uint32_t Cursor::hoverResizeEdges(View* view) const {
